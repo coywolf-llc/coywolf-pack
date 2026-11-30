@@ -6,6 +6,7 @@
  * a media-library image (or with Clean image URLs off) is a plain <img>.
  *
  * <ResponsiveImage src={image.src} alt={image.alt} sizes="(min-width: 50rem) 768px, 100vw" />
+ * <ResponsiveImage src={image.src} alt={image.alt} displayWidth={300} />
  */
 import { cleanImageUrl, imageInfo, originalImageUrl, responsiveImage } from "../../images/pack.js";
 import { VARIANT_WIDTHS } from "../../images/variants.js";
@@ -17,6 +18,12 @@ interface Props {
 	/** Defaults to the media library's size. */
 	width?: number;
 	height?: number;
+	/**
+	 * Show it at this width (CSS pixels): sets the width and height attributes
+	 * (height kept in proportion), while the sizes offered still come from the
+	 * image's own width.
+	 */
+	displayWidth?: number;
 	/** Above the fold (LCP): load eagerly with high priority. */
 	priority?: boolean;
 	class?: string;
@@ -29,6 +36,8 @@ const stored = await responsiveImage(src, { locals: Astro.locals });
 const info = stored ? null : (await imageInfo([src])).get(src);
 const width = Astro.props.width ?? stored?.width ?? info?.width ?? undefined;
 const height = Astro.props.height ?? stored?.height ?? info?.height ?? undefined;
+const shownWidth = Astro.props.displayWidth ?? width;
+const shownHeight = Astro.props.displayWidth ? (width && height ? Math.round((Astro.props.displayWidth * height) / width) : undefined) : height;
 const original = stored?.full ?? (await originalImageUrl(src));
 let fallback: { src: string; srcset?: string } = { src: original };
 if (!stored && width) {
@@ -40,8 +49,8 @@ if (!stored && width) {
 }
 const common = {
 	alt,
-	width,
-	height,
+	width: shownWidth,
+	height: shownHeight,
 	class: className,
 	loading: priority ? ("eager" as const) : ("lazy" as const),
 	fetchpriority: priority ? ("high" as const) : undefined,

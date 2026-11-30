@@ -19,6 +19,7 @@ import Disclosure from "./customBlocks/Disclosure.astro";
 import Quote from "./customBlocks/Quote.astro";
 import Testimonial from "./customBlocks/Testimonial.astro";
 import Podcast from "./customBlocks/Podcast.astro";
+import StyledImage from "./customBlocks/StyledImage.astro";
 import CaptionedTable from "./tables/CaptionedTable.astro";
 
 export const blockComponents = {
@@ -34,6 +35,7 @@ export const blockComponents = {
 	"coywolf-quote": Quote,
 	"coywolf-testimonial": Testimonial,
 	"coywolf-podcast": Podcast,
+	"coywolf-image": StyledImage,
 };
 
 /** EmDash's table, keyboard-scrollable, with its `caption` (tables imported from WordPress). In `portableTextComponents`. */
@@ -80,6 +82,15 @@ export type { EntryRef, MatchedEntry } from "../core/content-url.js";
 /** Child Pages: the page tree with nested URLs, the catch-all route's page lookup (flat → nested 301), and nested menu URLs. */
 export { isPreviewRequest, loadPageTree, nestMenuUrls, previewedEntry, resolvePagePath } from "../childPages/theme.js";
 export type { PagePathMatch, PageTrailItem, PageTree, PageTreeItem } from "../childPages/theme.js";
+/**
+ * Custom Blocks' Styled image: the block's component, and styledImageAsImage,
+ * which turns a block into an EmDash image block (with `className`) for themes
+ * that render images with their own component. cssClassNames sanitizes class
+ * names the same way.
+ */
+export { StyledImage };
+export { STYLED_IMAGE_TYPE, cssClassNames, styledImageAsImage } from "../customBlocks/styled-image.js";
+export type { ImageBlock as StyledImageAsImage } from "../customBlocks/styled-image.js";
 /** Reviews module: the review box for theme code, and legacy WordPress review marker attrs → review fields. */
 export { Review };
 export { reviewFromAttrs } from "../reviews/lib.js";

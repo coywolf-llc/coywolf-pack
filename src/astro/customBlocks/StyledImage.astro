@@ -1,0 +1,55 @@
+---
+/**
+ * Portable Text `coywolf-image` block (Custom Blocks module): an image whose
+ * <figure> carries the editor's CSS classes, after EmDash's own image classes
+ * (emdash-image, emdash-image--align-*) so theme CSS for images applies too.
+ * Sizes come from the pack's stored sizes or the media host, as for
+ * ResponsiveImage. EmDash's default image styles (scoped to its own
+ * component) go out once per page, at zero specificity.
+ *
+ * Themes with their own image component can render these blocks with it
+ * instead: styledImageAsImage() (customBlocks/styled-image.ts).
+ *
+ * Renders nothing when the Styled image block is switched off.
+ */
+import { siteFeatureOn } from "../../core/features.js";
+import { imageInfo } from "../../images/pack.js";
+import { STYLED_IMAGE_CSS, normalizeStyledImage, styledImageFigureClasses } from "../../customBlocks/styled-image.js";
+import ResponsiveImage from "../images/ResponsiveImage.astro";
+
+const { node } = Astro.props as { node: Record<string, unknown> };
+
+// Claim the per-page CSS synchronously, before any await, so the first block in document order that shows an
+// image carries it even when siblings render in parallel. Only a block with an image claims it (known without
+// waiting); when the switch is off, no Styled image on the page shows, so a claim then is harmless.
+const locals = (Astro.locals ?? {}) as Record<string, unknown>;
+const normalized = node ? normalizeStyledImage(node) : null;
+const first = Boolean(normalized?.src) && !locals.__cwStyledImageCss;
+if (normalized?.src) locals.__cwStyledImageCss = true;
+
+const image = normalized?.src && (await siteFeatureOn("customBlocks.image")) ? normalized : null;
+
+let sizes = "100vw";
+if (image) {
+	const ownWidth = (await imageInfo([image.src])).get(image.src)?.width ?? undefined;
+	const shown = image.displayWidth ?? ownWidth;
+	if (shown) sizes = `(min-width: ${shown}px) ${shown}px, 100vw`;
+}
+const priority = typeof node?._key === "string" && locals.coywolfPriorityKey === node._key;
+const target = image?.linkBlank ? "_blank" : undefined;
+const rel = image?.linkBlank ? "noopener noreferrer" : undefined;
+---
+
+{image && first && <style is:inline set:html={STYLED_IMAGE_CSS} />}
+{image && (
+	<figure class={styledImageFigureClasses(image)}>
+		{image.link ? (
+			<a href={image.link} target={target} rel={rel}>
+				<ResponsiveImage src={image.src} alt={image.alt} sizes={sizes} displayWidth={image.displayWidth ?? undefined} priority={priority} />
+			</a>
+		) : (
+			<ResponsiveImage src={image.src} alt={image.alt} sizes={sizes} displayWidth={image.displayWidth ?? undefined} priority={priority} />
+		)}
+		{image.caption && <figcaption>{image.caption}</figcaption>}
+	</figure>
+)}

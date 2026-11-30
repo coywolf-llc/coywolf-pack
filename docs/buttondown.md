@@ -155,6 +155,7 @@ The body:
 | Note, Details, Affiliate disclosure | A block quote, with the title or summary in bold |
 | Quote, Testimonial | A block quote, then who said it |
 | Podcast links | The heading, then a list of the services |
+| Styled image | The image, like any other (its alt text, link and caption; the classes only style the page) |
 | Review | The item, the rating ("4.5 / 5"), the pros and the cons |
 | Table | An HTML table in Buttondown's own table style, with borders and cell padding. See **Tables** below |
 | Embed, button | Its label (or URL) as a link. A YouTube player embed (`youtube.com/embed/<id>` or `youtube-nocookie.com/embed/<id>`) links to `https://www.youtube.com/watch?v=<id>`. A Vimeo one (`player.vimeo.com/video/<id>`) links to `https://vimeo.com/<id>`. Other embeds keep their URL |

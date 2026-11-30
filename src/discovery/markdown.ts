@@ -5,7 +5,8 @@
  * Pure and dependency-free so it can be unit-tested with `node --test`.
  * Handles the core block types EmDash's editor writes: text blocks
  * (paragraphs, headings h1–h6, blockquotes, bullet and numbered lists at any
- * depth, with strong/em/code/strike-through and link marks), images, code,
+ * depth, with strong/em/code/strike-through and link marks), images (and
+ * Custom Blocks' Styled images, written as images), code,
  * horizontal breaks, and tables. Anything else (embeds, buttons, custom
  * plugin blocks) is skipped rather than guessed at, unless the caller passes
  * `unknownBlock` (Buttondown Drafts does, for its email bodies). `table`
@@ -15,6 +16,7 @@
  * is as before.
  */
 import { cdnOriginalUrl } from "../images/lib.js";
+import { STYLED_IMAGE_TYPE, styledImageAsImage } from "../customBlocks/styled-image.js";
 
 // any: Portable Text is untyped JSON.
 type Node = Record<string, any>;
@@ -274,6 +276,12 @@ export function portableTextToMarkdown(value: unknown, options: MarkdownOptions 
 			case "image":
 				rendered = renderImage(block, options);
 				break;
+			case STYLED_IMAGE_TYPE: {
+				// Written as the image it shows (its classes only style it on the page).
+				const image = styledImageAsImage(block);
+				rendered = image ? renderImage(image as unknown as Node, options) : null;
+				break;
+			}
 			case "code":
 				rendered = renderCode(block);
 				break;

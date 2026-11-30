@@ -33,8 +33,14 @@ function keyOfUrl(url: string): string | null {
 	}
 }
 
-/** Whether a Portable Text image block shows this media item: by id, or by its storage key in `_ref` or `url` (as EmDash's usage extractor reads them). */
+/**
+ * Whether a Portable Text image block shows this media item: by id, or by its
+ * storage key in `_ref` or `url` (as EmDash's usage extractor reads them). A
+ * Custom Blocks Styled image (`coywolf-image`) stores only the file's URL, in
+ * `image`.
+ */
 function isTarget(node: Node, mediaId: string, storageKey: string | null): boolean {
+	if (node._type === "coywolf-image") return Boolean(storageKey) && typeof node.image === "string" && node.image.includes("/") && keyOfUrl(node.image) === storageKey;
 	if (node._type !== "image" || !isRecord(node.asset)) return false;
 	const asset = node.asset;
 	if (asset._ref === mediaId || asset.id === mediaId) return true;
@@ -79,6 +85,12 @@ function walk(value: unknown, mediaId: string, storageKey: string | null, state:
 			continue;
 		}
 		if (node._type === "code") continue;
+		// Another Styled image: only its caption is text (its classes, link and URL aren't).
+		if (node._type === "coywolf-image") {
+			const caption = typeof node.caption === "string" ? squash(node.caption) : "";
+			if (caption) state.parts.push(caption);
+			continue;
+		}
 		// Other blocks: their HTML or text (an HTML block, a Details body…), then any nested Portable Text.
 		for (const [key, v] of Object.entries(node)) {
 			if (key.startsWith("_") || key === "asset" || key === "markDefs") continue;
