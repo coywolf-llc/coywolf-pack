@@ -2,7 +2,7 @@
 
 [Coywolf Pack documentation](README.md) · [Getting started](../README.md#getting-started)
 
-Seven editor blocks (slash menu → Content, and Styled image under Media), each with its own switch, named after Coywolf's WordPress plugin, Custom Blocks. They're server-rendered plain HTML with no script, accessible (landmarks with names, native disclosure widgets, real quotations), and share one small stylesheet (under 5 KB) inlined once per page before the first block. They're rendered by the pack's components rather than stored as HTML, so EmDash's HTML sanitizer doesn't strip `<details>`, `<summary>`, `<aside>` or `<figure>`.
+Seven editor blocks (slash menu → Content, and Styled image under Media), each with its own switch, named after Coywolf's WordPress plugin, Custom Blocks. They're server-rendered plain HTML with no script, accessible (landmarks with names, native disclosure widgets, real quotations), and share one small stylesheet (under 5 KB) inlined once per page before the first block (the Styled image has its own, smaller one). They're rendered by the pack's components rather than stored as HTML, so EmDash's HTML sanitizer doesn't strip `<details>`, `<summary>`, `<aside>` or `<figure>`.
 
 | Feature | Default | Block | Fields |
 | --- | --- | --- | --- |
@@ -31,7 +31,7 @@ Seven editor blocks (slash menu → Content, and Styled image under Media), each
 
 EmDash's own image block has no field for CSS classes, and a plugin can't add one: its Image settings panel is fixed, and saving a post drops any image field EmDash doesn't know. WordPress has one as **Additional CSS class(es)**, and themes use it to style one image differently from the rest (a bordered screenshot, a diagram that shouldn't stretch, a logo on a dark background). The Styled image block is that image, with the classes. Use it only for images that need a class; EmDash's own image block is still the right choice for the rest. The proposal to add classes to EmDash's image block is [emdash-cms/emdash#3871](https://github.com/emdash-cms/emdash/discussions/3871).
 
-**CSS classes**: separate them with spaces (commas and a leading dot are forgiven, so `.bordered, .dark` works). Each name may use letters, digits, hyphens and underscores; a name with any other character is dropped, as are repeats, and at most 10 are kept.
+**CSS classes**: separate them with spaces (commas and a leading dot are forgiven, so `.bordered, .dark` works). A name starts with a letter or an underscore (after an optional hyphen) and continues with letters, digits, hyphens and underscores, so it works as written in a CSS selector; any other name is dropped, as are repeats, and at most 10 are kept.
 
 **On the page**:
 
@@ -44,7 +44,7 @@ EmDash's own image block has no field for CSS classes, and a plugin can't add on
 
 - Your classes go on the `<figure>`, as WordPress does and as #3871 proposes for EmDash, so theme CSS written for them keeps working if the images are later converted to EmDash images with classes. Style them in the theme's stylesheet: `.bordered img { border: 1px solid; }`, `.dark { background: #111; }`.
 - The figure also has EmDash's own image classes (`emdash-image`, and `emdash-image--align-<alignment>` when an alignment is set), so the theme's CSS for images applies too, and `cw-styled-image`. EmDash's default image styles (spacing, the caption, alignment) come with it, at zero specificity, so any theme rule wins.
-- The image is the media library's stored sizes as a `<picture>` (AVIF, then WebP), or sizes from the media host, as [`ResponsiveImage`](images.md) makes them, with the image's width and height. With a width set, the image is shown at that width (never wider than its column). It loads lazily, unless it's the page's priority image (`Astro.locals.coywolfPriorityKey`, set to the block's key).
+- The image is the media library's stored sizes as a `<picture>` (AVIF, then WebP), or sizes from the media host, as [`ResponsiveImage`](images.md) makes them, with the image's width and height. With a width set, the image is shown at that width (never wider than its column), and the sizes offered still come from the image's own width. It loads lazily, unless it's the page's priority image (`Astro.locals.coywolfPriorityKey`, set to the block's key): a theme that picks the first image of an article for it should count `coywolf-image` blocks too, and include their `image` URLs in its `imageInfo` prefetch.
 - Alt text empty means the image is decorative (`alt=""`). The content audit reports Styled images without alt text, like other images.
 - A link opens in the same tab unless "Open the link in a new tab" is on. A `#heading` link never opens a new tab.
 - Switched off, the block renders nothing, like the other Custom Blocks.
@@ -61,8 +61,8 @@ const image = styledImageAsImage(Astro.props.node);
 {image && <ArticleImage node={image} />}
 ```
 
-Then add it to the theme's Portable Text types next to its image component (`{ image: ArticleImage, "coywolf-image": StyledArticleImage }`), and have the image component put `node.className` on its `<figure>`. A theme's types override the pack's.
+Then add it to the theme's Portable Text types next to its image component (`{ image: ArticleImage, "coywolf-image": StyledArticleImage }`), and have the image component put `node.className` on its `<figure>`. A theme's types override the pack's, and its component renders whether or not the switch is on. The block has no width and height of the image itself (the media picker stores only its URL), so the image component looks them up (`imageDimensions` or `imageInfo`) if it needs them.
 
-**Elsewhere in the pack**: Markdown versions of pages and Buttondown email drafts show a Styled image as an image (with its alt text, link and caption; classes only style the page). Link tools find, change and remove its link like an image's. Not yet: AI Enrich doesn't fill a Styled image's alt text or caption, and EmDash's media library doesn't count a Styled image as a use of its image (the media picker stores only the file's URL; the same goes for a Testimonial's photo), so check before deleting media the library calls unused.
+**Elsewhere in the pack**: Markdown versions of pages and Buttondown email drafts show a Styled image as an image (with its alt text, link and caption; classes only style the page). Link tools find, change and remove its link like an image's (removing it also turns off "Open the link in a new tab"). These follow the content, not the switch: with the switch off, the page shows nothing but the Markdown version still shows the image. Not yet: AI Enrich doesn't fill a Styled image's alt text or caption, and EmDash's media library doesn't count a Styled image as a use of its image (the media picker stores only the file's URL; the same goes for a Testimonial's photo), so check before deleting media the library calls unused.
 
-**Converting to EmDash images later**: the block keeps everything EmDash's image block does, with the same names and limits, and `styledImageAsImage` is the conversion of one block. If EmDash adds classes to its image block, a script can swap every Styled image for an EmDash image with nothing lost, saving each entry as a normal revision.
+**Converting to EmDash images later**: the block keeps everything EmDash's image block does, with the same names, and `styledImageAsImage` is the conversion of one block. If EmDash adds classes to its image block, a script can swap every Styled image for an EmDash image, adding each image's width and height from the media library (EmDash's renderer needs them to apply a display width), and saving each entry as a normal revision.

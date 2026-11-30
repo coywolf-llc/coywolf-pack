@@ -85,6 +85,12 @@ function walk(value: unknown, mediaId: string, storageKey: string | null, state:
 			continue;
 		}
 		if (node._type === "code") continue;
+		// Another Styled image: only its caption is text (its classes, link and URL aren't).
+		if (node._type === "coywolf-image") {
+			const caption = typeof node.caption === "string" ? squash(node.caption) : "";
+			if (caption) state.parts.push(caption);
+			continue;
+		}
 		// Other blocks: their HTML or text (an HTML block, a Details body…), then any nested Portable Text.
 		for (const [key, v] of Object.entries(node)) {
 			if (key.startsWith("_") || key === "asset" || key === "markDefs") continue;

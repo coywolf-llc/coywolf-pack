@@ -41,44 +41,55 @@ export interface StyledImage {
 }
 
 /**
- * Class names from a field: split on whitespace, keep names of letters,
- * digits, hyphens and underscores (anything else would need escaping in
- * CSS), drop duplicates, at most MAX_CLASSES. A leading dot is dropped, so
- * ".bordered" works too.
+ * Class names from a field: split on whitespace (or commas), keep names that
+ * work as written in a CSS selector (a letter or underscore first, after an
+ * optional hyphen; then letters, digits, hyphens and underscores), drop
+ * duplicates, at most MAX_CLASSES. A leading dot is dropped, so ".bordered"
+ * works too.
  */
 export function cssClassNames(value: unknown): string[] {
 	if (typeof value !== "string") return [];
 	const out: string[] = [];
 	for (const raw of value.slice(0, 2000).split(/[\s,]+/)) {
 		const name = raw.replace(/^\.+/, "");
-		if (!name || name.length > MAX_CLASS_LENGTH || !/^[A-Za-z0-9_-]+$/.test(name) || out.includes(name)) continue;
+		if (!name || name.length > MAX_CLASS_LENGTH || !/^-?[A-Za-z_][A-Za-z0-9_-]*$/.test(name) || out.includes(name)) continue;
 		out.push(name);
 		if (out.length === MAX_CLASSES) break;
 	}
 	return out;
 }
 
+/**
+ * A field's URL as the editor typed it (trimmed), when it's an allowed kind.
+ * The fields are plain text, so the value is printed as typed (Astro escapes
+ * it); safeUrl's entity-decoded copy is only used to check the scheme, so
+ * `?utm=1&amp=1` stays as typed. Both copies must be an allowed kind:
+ * http(s), site-relative (`/`, never `//` or `/\`, which browsers read as
+ * another host) or, for links, a #anchor.
+ */
+function allowedUrl(value: unknown, anchors: boolean): string {
+	const raw = typeof value === "string" ? value.trim() : "";
+	if (!raw || raw.length > 2000) return "";
+	const decoded = safeUrl(raw);
+	const ok = (u: string) => /^https?:\/\/[^\s]+$/i.test(u) || /^\/(?![\/\\])\S*$/.test(u) || (anchors && /^#\S+$/.test(u));
+	return decoded && ok(decoded) && ok(raw) ? raw : "";
+}
+
 /** An image link: http(s), site-relative or a #anchor on the page. "" otherwise. */
 export function imageLinkUrl(value: unknown): string {
-	const raw = typeof value === "string" ? value.trim() : "";
-	if (!raw) return "";
-	const safe = safeUrl(raw);
-	return safe && (/^https?:\/\/[^\s]+$/i.test(safe) || /^\/(?!\/)\S*$/.test(safe) || /^#\S+$/.test(safe)) ? safe : "";
+	return allowedUrl(value, true);
 }
 
 /** The image's own URL: http(s) or site-relative (the media library's /_emdash/api/media/file/… URLs). */
 function imageSrc(value: unknown): string {
-	const raw = typeof value === "string" ? value.trim() : "";
-	if (!raw) return "";
-	const safe = safeUrl(raw);
-	return safe && (/^https?:\/\/[^\s]+$/i.test(safe) || /^\/(?!\/)\S*$/.test(safe)) ? safe : "";
+	return allowedUrl(value, false);
 }
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
 const truthy = (v: unknown) => v === true || v === "true" || v === "1";
 
 function displayWidth(v: unknown): number | null {
-	const n = typeof v === "number" ? v : typeof v === "string" && v.trim() ? Number(v) : Number.NaN;
+	const n = typeof v === "number" ? v : typeof v === "string" && /^\s*\d+(?:\.\d+)?\s*$/.test(v) ? Number(v) : Number.NaN;
 	return Number.isFinite(n) && n >= 1 ? Math.min(Math.round(n), MAX_DISPLAY_WIDTH) : null;
 }
 
@@ -116,13 +127,15 @@ export interface ImageBlock {
  *
  * ```astro
  * const types = { image: ArticleImage, "coywolf-image": StyledArticleImage };
- * // StyledArticleImage.astro
+ * // StyledArticleImage.astro (ArticleImage puts node.className on its figure)
  * const image = styledImageAsImage(Astro.props.node);
- * {image && <ArticleImage node={image} class={image.className} />}
+ * {image && <ArticleImage node={image} />}
  * ```
  *
  * The media picker stores only the file's URL, so `asset._ref` is that URL
- * too (EmDash's image renderer and converters accept one there).
+ * too (EmDash's image renderer and converters accept one there). The image's
+ * own width and height aren't on the block: a renderer that needs them looks
+ * them up (imageInfo), and so does a conversion to EmDash images.
  */
 export function styledImageAsImage(node: unknown): ImageBlock | null {
 	if (!node || typeof node !== "object") return null;

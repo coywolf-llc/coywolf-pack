@@ -241,6 +241,8 @@ export function transformLinks<T>(value: T, match: (href: string) => boolean, ed
 					// Only shapes known to be links: a linked image keeps its image, a button keeps its label.
 					changed++;
 					del(key);
+					// A Styled image's new-tab switch goes with its link (a link added later shouldn't open a tab).
+					if (v._type === "coywolf-image" && "linkBlank" in v) del("linkBlank");
 				} else {
 					skipped++;
 				}

@@ -7,7 +7,7 @@
  * whole site, so they're found after every entry has been checked (run.ts).
  */
 import { headingLevel } from "../headings/slug.js";
-import { STYLED_IMAGE_TYPE } from "../customBlocks/styled-image.js";
+import { STYLED_IMAGE_TYPE, normalizeStyledImage } from "../customBlocks/styled-image.js";
 
 export const CHECKS = [
 	"seoTitleMissing",
@@ -133,7 +133,8 @@ export function imagesWithoutAlt(value: unknown): number {
 		if (node._type === "image" && isObj(node.asset)) {
 			if (!nonEmpty(node.alt) && !nonEmpty(node.asset.alt)) missing++;
 		} else if (node._type === STYLED_IMAGE_TYPE) {
-			if (nonEmpty(node.image) && !nonEmpty(node.alt)) missing++;
+			// Only one the page shows (an allowed image URL).
+			if (normalizeStyledImage(node).src && !nonEmpty(node.alt)) missing++;
 		} else if (node._type === "gallery" && Array.isArray(node.images)) {
 			for (const image of node.images) if (isObj(image) && !nonEmpty(image.alt) && !(isObj(image.asset) && nonEmpty(image.asset.alt))) missing++;
 		}
