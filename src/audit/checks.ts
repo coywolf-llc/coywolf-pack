@@ -7,6 +7,7 @@
  * whole site, so they're found after every entry has been checked (run.ts).
  */
 import { headingLevel } from "../headings/slug.js";
+import { STYLED_IMAGE_TYPE } from "../customBlocks/styled-image.js";
 
 export const CHECKS = [
 	"seoTitleMissing",
@@ -125,12 +126,14 @@ export function plainWords(value: unknown): number {
 	return typeof value === "string" ? (value.match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu)?.length ?? 0) : 0;
 }
 
-/** Images in Portable Text without alt text (an image block's or its asset's, the way EmDash renders them), gallery images included. */
+/** Images in Portable Text without alt text (an image block's or its asset's, the way EmDash renders them), gallery images and Styled images included. */
 export function imagesWithoutAlt(value: unknown): number {
 	let missing = 0;
 	for (const node of walk(value)) {
 		if (node._type === "image" && isObj(node.asset)) {
 			if (!nonEmpty(node.alt) && !nonEmpty(node.asset.alt)) missing++;
+		} else if (node._type === STYLED_IMAGE_TYPE) {
+			if (nonEmpty(node.image) && !nonEmpty(node.alt)) missing++;
 		} else if (node._type === "gallery" && Array.isArray(node.images)) {
 			for (const image of node.images) if (isObj(image) && !nonEmpty(image.alt) && !(isObj(image.asset) && nonEmpty(image.asset.alt))) missing++;
 		}

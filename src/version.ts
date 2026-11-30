@@ -1,2 +1,2 @@
 /** The pack's version (keep in step with package.json). */
-export const VERSION = "0.52.1";
+export const VERSION = "0.53.0";

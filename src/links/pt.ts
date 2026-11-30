@@ -7,7 +7,8 @@
  * - text block: { _type: "block", children: span[], markDefs: [{ _type: "link", _key, href, blank? }] }
  *   spans reference a link through `marks: [markDef._key]`
  * - table: markDefs on the table and on each tableCell, spans under `content`
- * - image: `link` is { href, blank? } or (WordPress imports) a bare string
+ * - image: `link` is { href, blank? } or (WordPress imports) a bare string;
+ *   Custom Blocks' Styled image (coywolf-image) has a bare string `link` too
  * - button: { _type: "button", url }, embed: { url }, iframe: { src }, file: { url }
  */
 
@@ -236,7 +237,7 @@ export function transformLinks<T>(value: T, match: (href: string) => boolean, ed
 				if (edit.type === "replace") {
 					changed++;
 					set(key, key === "link" && isObj(raw) ? { ...raw, href: edit.to } : edit.to);
-				} else if ((key === "link" && v._type === "image") || (key === "url" && v._type === "button")) {
+				} else if ((key === "link" && (v._type === "image" || v._type === "coywolf-image")) || (key === "url" && v._type === "button")) {
 					// Only shapes known to be links: a linked image keeps its image, a button keeps its label.
 					changed++;
 					del(key);

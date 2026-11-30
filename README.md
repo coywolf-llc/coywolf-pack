@@ -40,7 +40,7 @@ Every module starts off on a new site. Turn on only the ones you want on the **F
 | [Private Form Uploads](docs/form-uploads.md) | Files sent through EmDash Forms go to a private bucket that only admins can read |
 | [Videos](docs/videos.md) | Cloudflare Stream library, a video block with a light embed, video schema and sitemap, plays and likes |
 | [Reviews](docs/reviews.md) | A review block (rating, pros and cons) with Review schema |
-| [Custom Blocks](docs/custom-blocks.md) | Note, Details, Affiliate disclosure, Quote, Testimonial and Podcast links blocks |
+| [Custom Blocks](docs/custom-blocks.md) | Note, Details, Affiliate disclosure, Quote, Testimonial, Podcast links and Styled image (an image with CSS classes) blocks |
 | [AI Enrichment](docs/ai.md) | Wikidata-grounded entities for schema (linked to their glossary.io definitions, also in the text if you like, with links to deleted terms taken out), meta descriptions and image alt text, and an AI Enrich button in the entry editor that adds the links, alt text, captions and an empty meta description, for review, before you publish |
 | [WordPress Migration](docs/wordpress-import.md) | Finishes a move from WordPress after EmDash's own Import: blocks, authors, category parents, media URLs and redirects |
 

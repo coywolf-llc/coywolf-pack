@@ -33,8 +33,14 @@ function keyOfUrl(url: string): string | null {
 	}
 }
 
-/** Whether a Portable Text image block shows this media item: by id, or by its storage key in `_ref` or `url` (as EmDash's usage extractor reads them). */
+/**
+ * Whether a Portable Text image block shows this media item: by id, or by its
+ * storage key in `_ref` or `url` (as EmDash's usage extractor reads them). A
+ * Custom Blocks Styled image (`coywolf-image`) stores only the file's URL, in
+ * `image`.
+ */
 function isTarget(node: Node, mediaId: string, storageKey: string | null): boolean {
+	if (node._type === "coywolf-image") return Boolean(storageKey) && typeof node.image === "string" && node.image.includes("/") && keyOfUrl(node.image) === storageKey;
 	if (node._type !== "image" || !isRecord(node.asset)) return false;
 	const asset = node.asset;
 	if (asset._ref === mediaId || asset.id === mediaId) return true;

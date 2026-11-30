@@ -258,6 +258,7 @@ test("saved Content Blocks switches carry over to the Custom Blocks feature ids"
 			["customBlocks.quote", ["contentBlocks.quote"]],
 			["customBlocks.testimonial", null],
 			["customBlocks.podcast", null],
+			["customBlocks.image", null],
 		],
 	);
 	assert.ok(FEATURES.every((f) => f.default === false), "new features default off");
@@ -281,7 +282,7 @@ test("saved Content Blocks switches carry over to the Custom Blocks feature ids"
 	assert.deepEqual(pack.adminPages, [{ path: "/custom-blocks", label: "Custom Blocks", icon: "squares-four" }]);
 	assert.deepEqual(
 		pack.portableTextBlocks.map((b) => b.type),
-		["coywolf-note", "coywolf-details", "coywolf-disclosure", "coywolf-quote", "coywolf-testimonial", "coywolf-podcast"],
+		["coywolf-note", "coywolf-details", "coywolf-disclosure", "coywolf-quote", "coywolf-testimonial", "coywolf-podcast", "coywolf-image"],
 		"shipped block types are unchanged",
 	);
 	assert.ok(pack.routes["customBlocks/settings"] && pack.routes["customBlocks/settings/save"] && pack.routes["customBlocks/podcast/save"]);

@@ -1,0 +1,62 @@
+---
+/**
+ * Portable Text `coywolf-image` block (Custom Blocks module): an image whose
+ * <figure> carries the editor's CSS classes, after EmDash's own image classes
+ * (emdash-image, emdash-image--align-*) so theme CSS for images applies too.
+ * Sizes come from the pack's stored sizes or the media host, as for
+ * ResponsiveImage. EmDash's default image styles (scoped to its own
+ * component) go out once per page, at zero specificity.
+ *
+ * Themes with their own image component can render these blocks with it
+ * instead: styledImageAsImage() (customBlocks/styled-image.ts).
+ *
+ * Renders nothing when the Styled image block is switched off.
+ */
+import { siteFeatureOn } from "../../core/features.js";
+import { imageInfo } from "../../images/pack.js";
+import { STYLED_IMAGE_CSS, normalizeStyledImage, styledImageFigureClasses } from "../../customBlocks/styled-image.js";
+import ResponsiveImage from "../images/ResponsiveImage.astro";
+
+const { node } = Astro.props as { node: Record<string, unknown> };
+
+// Claim the per-page CSS synchronously, before any await (see CustomBlock.astro).
+const locals = (Astro.locals ?? {}) as Record<string, unknown>;
+const first = !locals.__cwStyledImageCss;
+locals.__cwStyledImageCss = true;
+
+const image = node && (await siteFeatureOn("customBlocks.image")) ? normalizeStyledImage(node) : null;
+const show = Boolean(image?.src);
+if (!show && first) locals.__cwStyledImageCss = false;
+
+let width: number | undefined;
+let height: number | undefined;
+let sizes = "100vw";
+if (image && show) {
+	const info = (await imageInfo([image.src])).get(image.src);
+	const ownWidth = info?.width ?? undefined;
+	const ownHeight = info?.height ?? undefined;
+	if (image.displayWidth) {
+		width = image.displayWidth;
+		height = ownWidth && ownHeight ? Math.round((image.displayWidth * ownHeight) / ownWidth) : undefined;
+	}
+	const shown = width ?? ownWidth;
+	if (shown) sizes = `(min-width: ${shown}px) ${shown}px, 100vw`;
+}
+const priority = typeof node?._key === "string" && locals.coywolfPriorityKey === node._key;
+const target = image?.linkBlank ? "_blank" : undefined;
+const rel = image?.linkBlank ? "noopener noreferrer" : undefined;
+---
+
+{show && first && <style is:inline set:html={STYLED_IMAGE_CSS} />}
+{image && show && (
+	<figure class={styledImageFigureClasses(image)}>
+		{image.link ? (
+			<a href={image.link} target={target} rel={rel}>
+				<ResponsiveImage src={image.src} alt={image.alt} sizes={sizes} width={width} height={height} priority={priority} />
+			</a>
+		) : (
+			<ResponsiveImage src={image.src} alt={image.alt} sizes={sizes} width={width} height={height} priority={priority} />
+		)}
+		{image.caption && <figcaption>{image.caption}</figcaption>}
+	</figure>
+)}

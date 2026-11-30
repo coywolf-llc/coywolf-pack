@@ -11,7 +11,9 @@
  * - Quote: a blockquote with a citation and source URL;
  * - Testimonial: a quote with the person's name, title and headshot;
  * - Podcast links: where to listen (Apple Podcasts, Spotify, …), set once for
- *   the site on the Custom Blocks page, or per block.
+ *   the site on the Custom Blocks page, or per block;
+ * - Styled image: an image with CSS classes for the theme (./styled-image.ts),
+ *   which EmDash's own image block can't keep.
  *
  * The feature ids were contentBlocks* until 0.12.0; FeatureDef.replaces
  * carries saved switches over. Block types and the disclosure setting's
@@ -42,6 +44,7 @@ import {
 	normalizePodcastSettings,
 } from "./render.js";
 import { PODCAST_SETTINGS_KEY, SETTINGS_KEY, invalidateCustomBlockSettings } from "./settings.js";
+import { IMAGE_ALIGNMENTS, MAX_CLASSES, STYLED_IMAGE_TYPE } from "./styled-image.js";
 
 export const F = {
 	main: "customBlocks",
@@ -51,13 +54,14 @@ export const F = {
 	quote: "customBlocks.quote",
 	testimonial: "customBlocks.testimonial",
 	podcast: "customBlocks.podcast",
+	image: "customBlocks.image",
 } as const;
 
 export const FEATURES: FeatureDef[] = [
 	{
 		id: F.main,
 		label: "Custom Blocks",
-		description: "Extra editor blocks for notes, expandable details, affiliate disclosures, quotes, testimonials and podcast links.",
+		description: "Extra editor blocks for notes, expandable details, affiliate disclosures, quotes, testimonials, podcast links and styled images.",
 		default: false,
 		replaces: ["contentBlocks"],
 	},
@@ -79,6 +83,12 @@ export const FEATURES: FeatureDef[] = [
 	{ id: F.quote, label: "Quote block", description: "A quotation with who said it and a link to the source.", default: false, replaces: ["contentBlocks.quote"] },
 	{ id: F.testimonial, label: "Testimonial block", description: "What someone said about you, with their name, title and photo.", default: false },
 	{ id: F.podcast, label: "Podcast links block", description: "Links to your podcast on Apple Podcasts, Spotify, YouTube and other apps, set once for the site.", default: false },
+	{
+		id: F.image,
+		label: "Styled image block",
+		description: "An image with CSS classes your theme can style, like WordPress's Additional CSS classes.",
+		default: false,
+	},
 ];
 registerFeatures(FEATURES);
 
@@ -191,6 +201,34 @@ const BLOCKS = [
 				label: `${label} link (only with “Only the links below”)`,
 				placeholder: "https://…",
 			})),
+		],
+	},
+	{
+		type: STYLED_IMAGE_TYPE,
+		label: "Styled image",
+		icon: "image",
+		category: "Media",
+		description: "An image with CSS classes for your theme",
+		fields: [
+			{ type: "media_picker", action_id: "image", label: "Image", mime_type_filter: "image/" },
+			{ type: "text_input", action_id: "alt", label: "Alt text", placeholder: "Describe the image. Leave empty only if it's decorative." },
+			{ type: "text_input", action_id: "caption", label: "Caption (optional)" },
+			{
+				type: "text_input",
+				action_id: "className",
+				label: "CSS classes",
+				placeholder: `e.g. bordered screenshot (separate classes with spaces; up to ${MAX_CLASSES})`,
+			},
+			{
+				type: "select",
+				action_id: "alignment",
+				label: "Alignment",
+				options: [{ value: "none", label: "None" }, ...IMAGE_ALIGNMENTS.map((value) => ({ value, label: value[0]?.toUpperCase() + value.slice(1) }))],
+				initial_value: "none",
+			},
+			{ type: "number_input", action_id: "displayWidth", label: "Width in pixels (optional; empty uses the image's own)", min: 1, max: 4000 },
+			{ type: "text_input", action_id: "link", label: "Link (optional)", placeholder: "https://…, /a-page/ or #a-heading" },
+			{ type: "toggle", action_id: "linkBlank", label: "Open the link in a new tab" },
 		],
 	},
 ];
