@@ -1150,7 +1150,7 @@ test("not-found pages: EmDash keeps a 404 in the route cache for at most 60 seco
 	assert.match(redirect, /if \(isFilePath\) return response;/);
 });
 
-test("replacing a media file: EmDash 1.6+ runs media:afterUpload with the item's id and type (the pack's image sizes and AI image text listen); the pack's PUT …/replace watch still forces new sizes (src/images/pack.ts)", () => {
+test("replacing a media file: EmDash runs media:afterUpload with the item's id and type (the pack's image sizes and AI image text listen); the pack's PUT …/replace watch still forces new sizes (src/images/pack.ts)", () => {
 	const runtime = [...emdashDist.values()].find((src) => src.includes("async handleMediaReplaceMetadata("));
 	assert.ok(runtime, `EmDash ${emdashVersion} has no handleMediaReplaceMetadata`);
 	const replace = methodSource(runtime, "handleMediaReplaceMetadata");
