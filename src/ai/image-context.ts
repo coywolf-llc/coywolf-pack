@@ -33,6 +33,39 @@ function keyOfUrl(url: string): string | null {
 	}
 }
 
+/** A media library file's path on the site (EmDash's file route), with one segment after it: the storage key. */
+const LOCAL_FILE_PATH = /^\/_emdash\/api\/media\/file\/[^/]+$/;
+
+/**
+ * The storage key of this site's own media file URL (/_emdash/api/media/file/<key>, relative or absolute on the
+ * site's origin), or null. Read as a browser requests it (dot segments resolved, query and fragment dropped), then
+ * the key decoded as keyOfUrl does. Any other host, a media host, EmDash's asset route or an absolute URL when the
+ * site's URL isn't known gives null: imports keep file names as storage keys ("Photo.JPG"), so a file of that name
+ * elsewhere could otherwise match another image in the library.
+ */
+export function localMediaKey(url: string, siteUrl?: string | null): string | null {
+	const raw = url.trim();
+	const relative = raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\");
+	if (!relative && !/^https?:\/\//i.test(raw)) return null;
+	let site: URL | null = null;
+	try {
+		site = siteUrl ? new URL(siteUrl) : null;
+	} catch {
+		site = null;
+	}
+	if (!relative && !site) return null;
+	const base = site?.origin ?? "https://site.invalid";
+	let parsed: URL;
+	try {
+		parsed = new URL(raw, base);
+	} catch {
+		return null;
+	}
+	if (parsed.origin !== base || parsed.username || parsed.password || !LOCAL_FILE_PATH.test(parsed.pathname)) return null;
+	const key = keyOfUrl(parsed.pathname);
+	return key && key !== "." && key !== ".." && key.length <= 255 ? key : null;
+}
+
 /**
  * Whether a Portable Text image block shows this media item: by id, or by its
  * storage key in `_ref` or `url` (as EmDash's usage extractor reads them). A

@@ -6,9 +6,12 @@
  * LEFT_ALONE_REASON and REVIEW_HINT.
  *
  * Images: every Portable Text image node (`_type: "image"` with an `asset`)
- * at any depth, galleries too, and each image field's value. A media item is
- * known by `asset._ref` or `asset.id` (an image field's `id`); one added by URL
- * or from another provider has none, and is left alone.
+ * at any depth, galleries too, each Custom Blocks Styled image
+ * (`coywolf-image`, src/customBlocks/styled-image.ts) and each image field's
+ * value. A media item is known by `asset._ref` or `asset.id` (an image field's
+ * `id`); one added by URL or from another provider has none, and is left
+ * alone. A Styled image stores only its file's URL (`url` here): the route
+ * finds its media item by the storage key in that URL.
  */
 
 type Node = Record<string, unknown>;
@@ -16,6 +19,8 @@ type Node = Record<string, unknown>;
 const isRecord = (v: unknown): v is Node => typeof v === "object" && v !== null && !Array.isArray(v);
 const text = (v: unknown) => (typeof v === "string" ? v : "");
 const MAX_DEPTH = 20;
+/** STYLED_IMAGE_TYPE (src/customBlocks/styled-image.ts), here as a literal: this file has no imports. */
+const STYLED_IMAGE = "coywolf-image";
 
 /** One image use in the draft that misses alt text, a caption, or both. */
 export interface ImageSlot {
@@ -24,6 +29,8 @@ export interface ImageSlot {
 	path: Array<string | number>;
 	/** The media library item, or null when it can't be known. */
 	mediaId: string | null;
+	/** A Styled image's URL (its `image`, trimmed); its media item is found by it later (mediaId starts null). */
+	url?: string;
 	needsAlt: boolean;
 	needsCaption: boolean;
 }
@@ -45,6 +52,14 @@ function walk(value: unknown, field: string, path: Array<string | number>, out: 
 		const needsAlt = !text(value.alt).trim();
 		const needsCaption = !text(value.caption).trim();
 		if (needsAlt || needsCaption) out.push({ field, path, mediaId: localId(value.asset._ref ?? value.asset.id, value.asset.provider), needsAlt, needsCaption });
+		return;
+	}
+	// A Styled image: its alt text and caption are the block's own fields. Without an image it shows nothing.
+	if (value._type === STYLED_IMAGE) {
+		const url = text(value.image).trim();
+		const needsAlt = !text(value.alt).trim();
+		const needsCaption = !text(value.caption).trim();
+		if (url && (needsAlt || needsCaption)) out.push({ field, path, mediaId: null, url, needsAlt, needsCaption });
 		return;
 	}
 	for (const [key, v] of Object.entries(value)) {

@@ -5,7 +5,7 @@ import "./ts-resolve.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { buildImageContext, CONTEXT_MARKER, CONTEXT_WINDOW_CHARS } = await import("../src/ai/image-context.ts");
+const { buildImageContext, CONTEXT_MARKER, CONTEXT_WINDOW_CHARS, localMediaKey } = await import("../src/ai/image-context.ts");
 const { imagePrompt } = await import("../src/ai/prompts.ts");
 
 const block = (text, style = "normal") => ({ _type: "block", _key: text.slice(0, 8), style, children: [{ _type: "span", text }] });
@@ -74,3 +74,46 @@ test("an image nested in another block (a Details body) is found, with the text 
 	assert.match(buildImageContext("T", [[block("Top."), details]], "M1", null), new RegExp(`Inside the details\\.\\n${CONTEXT_MARKER}`));
 });
 
+
+test("localMediaKey: the storage key of this site's own media file URL only (AI Enrich matches Styled images by it)", () => {
+	const site = "https://coywolf.com";
+	const cases = [
+		["/_emdash/api/media/file/01KEY.webp", site, "01KEY.webp"],
+		["/_emdash/api/media/file/01KEY.webp", null, "01KEY.webp"],
+		["  /_emdash/api/media/file/01KEY.webp  ", site, "01KEY.webp"],
+		["/_emdash/api/media/file/01KEY%20%C3%9C.webp", site, "01KEY Ü.webp"],
+		["/_emdash/api/media/file/Photo.JPG?w=800#top", site, "Photo.JPG"],
+		["https://coywolf.com/_emdash/api/media/file/01KEY.webp", site, "01KEY.webp"],
+		["https://coywolf.com/_emdash/api/media/file/01KEY.webp", "https://coywolf.com/blog/", "01KEY.webp"],
+		// Read as a browser requests it.
+		["/_emdash/api/media/other/../file/01KEY.webp", site, "01KEY.webp"],
+		// Another host, or no site URL to tell: never.
+		["https://other.com/_emdash/api/media/file/01KEY.webp", site, null],
+		["http://coywolf.com/_emdash/api/media/file/01KEY.webp", site, null],
+		["https://user:pw@coywolf.com/_emdash/api/media/file/01KEY.webp", site, null],
+		["https://coywolf.com/_emdash/api/media/file/01KEY.webp", null, null],
+		["https://coywolf.com/_emdash/api/media/file/01KEY.webp", "not a url", null],
+		["//other.com/_emdash/api/media/file/01KEY.webp", site, null],
+		["/\\other.com/_emdash/api/media/file/01KEY.webp", site, null],
+		["https://other.com/Photo.JPG", site, null],
+		["https://media.coywolf.com/01KEY.webp", site, null],
+		// Not a file of the library's file route.
+		["/_emdash/api/media/asset/01ID/photo.jpg", site, null],
+		["/_emdash/api/media/file/a/b.png", site, null],
+		["/_emdash/api/media/file/", site, null],
+		["/_emdash/api/media/file/%2e%2e", site, null],
+		["/_emdash/api/media/file/" + "x".repeat(256), site, null],
+		["/images/01KEY.webp", site, null],
+		["javascript:alert(1)", site, null],
+		["01KEY.webp", site, null],
+		["", site, null],
+	];
+	for (const [url, siteUrl, key] of cases) assert.equal(localMediaKey(url, siteUrl), key, `${url} on ${siteUrl}`);
+});
+
+test("a Styled image is found by its storage key, the same key localMediaKey gives", () => {
+	const styled = { _type: "coywolf-image", _key: "s", image: "/_emdash/api/media/file/01KEY.webp", alt: "", caption: "Its caption." };
+	const key = localMediaKey(styled.image, "https://coywolf.com");
+	assert.match(buildImageContext("T", [[block("Before."), styled]], "M9", key), new RegExp(`Before\\.\\n${CONTEXT_MARKER}`));
+	assert.equal(buildImageContext("T", [[block("Before."), styled]], "M9", null), "Article title: T", "without the key it can't be pinpointed: the title alone");
+});
