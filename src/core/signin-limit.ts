@@ -2,12 +2,12 @@
  * Sign-in email limit: a cap on the sign-in links EmDash emails to one
  * address.
  *
- * EmDash (1.5) limits `POST /_emdash/api/auth/magic-link/send` by IP address
- * only (3 per 5 minutes), so requests spread over many addresses can fill an
- * admin's inbox with sign-in emails. The pack middleware counts each request
- * for a user's address before EmDash sees it: 3 per 15 minutes for one
- * address (key `coywolf-email:<SHA-256 of the address>:magic-link/send`, so
- * the table never holds the address itself).
+ * EmDash limits `POST /_emdash/api/auth/magic-link/send` by IP address only
+ * (3 per 5 minutes; an IPv6 client by its /64), so requests spread over many
+ * addresses can fill an admin's inbox with sign-in emails. The pack
+ * middleware counts each request for a user's address before EmDash sees
+ * it: 3 per 15 minutes for one address (key `coywolf-email:<SHA-256 of the
+ * address>:magic-link/send`, so the table never holds the address itself).
  *
  * The count is a row of EmDash's own `_emdash_rate_limits` table, written with
  * the upsert EmDash's checkRateLimit uses: fixed windows, a request counted
@@ -22,19 +22,22 @@
  * is `<16 random hex digits>@held.invalid`. `.invalid` is a reserved top-level
  * domain, so no user has such an address, and EmDash's schema accepts it.
  * EmDash then does exactly what it does for someone without an account: it
- * counts the request against its own IP limit, pauses 100 to 250 ms (or
- * answers at once when the IP is over that limit), answers 503 when the site
- * has no email provider, and sends nothing. The pack adds no pause and writes
- * no answer of its own, so a held request's status, headers, body and pauses
- * are EmDash's for an unknown address.
+ * counts the request against its own IP limit, answers 503 when the site has
+ * no email provider, and sends nothing. Since 1.7.0 EmDash answers before it
+ * looks the address up: the lookup, and a user's email, run after the
+ * response (waitUntil, on Workers), so nobody is paused. (A host that can't
+ * run work after the response still gets the lookup first and EmDash's 100
+ * to 250 ms pause for an unknown address; Workers can.) The pack adds no pause
+ * and writes no answer of its own, so a held request's status, headers, body
+ * and timing are EmDash's for an unknown address.
  *
  * What can still be told apart: nothing in the answer. In time, a user's
  * request and anyone else's run the same statement; the user's writes a row
  * where the other writes none, and a held request is then copied: differences
  * of well under a millisecond locally, far below the jitter of a request (not
- * measured on D1). EmDash's own answer for a user
- * whose email is sent (requests 1 to 3) takes as long as sending takes, against
- * its 100 to 250 ms pause for an unknown address: that is EmDash's, as before.
+ * measured on D1). EmDash's answer takes the same time for every address,
+ * a user whose email is sent (requests 1 to 3) included: the email goes out
+ * after the answer.
  *
  * What is counted is requests, not emails: a request for a user's address
  * counts even when EmDash then sends nothing (its IP limit was reached, or the

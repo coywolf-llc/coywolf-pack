@@ -40,42 +40,64 @@ export async function bindingAllows(binding: RateLimitBinding | undefined, key: 
 	}
 }
 
-/** The groups of an IPv6 address, `::` expanded (null when it isn't one). */
-function ipv6Groups(ip: string): string[] | null {
-	const halves = ip.split("::");
+/**
+ * The eight groups of an IPv6 address (lowercase), or null when it isn't one. The rules of EmDash's parseIpv6
+ * (emdash/src/security/ssrf.ts): `::` at most once and for at least one group, and an IPv4 address only as the
+ * last two groups, in plain dotted decimal.
+ */
+function ipv6Groups(ip: string): number[] | null {
+	let address = ip;
+	if (address.includes(".")) {
+		const at = address.lastIndexOf(":");
+		if (at === -1) return null;
+		const octets = address.slice(at + 1).split(".");
+		if (octets.length !== 4 || octets.some((o) => !/^(?:0|[1-9]\d{0,2})$/.test(o) || Number(o) > 255)) return null;
+		const [a, b, c, d] = octets.map(Number);
+		address = `${address.slice(0, at + 1)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+	}
+	const halves = address.split("::");
 	if (halves.length > 2) return null;
-	// An embedded IPv4 address (::ffff:1.2.3.4, 64:ff9b::1.2.3.4) takes two groups.
-	const parts = (half: string) =>
-		half
-			? half.split(":").flatMap((part) => {
-					if (!part.includes(".")) return [part];
-					const octets = part.split(".").map(Number);
-					if (octets.length !== 4 || octets.some((o) => !Number.isInteger(o) || o < 0 || o > 255)) return ["x"];
-					return [((octets[0] << 8) | octets[1]).toString(16), ((octets[2] << 8) | octets[3]).toString(16)];
-				})
-			: [];
-	const left = parts(halves[0]);
-	const right = halves.length === 2 ? parts(halves[1]) : [];
-	const groups = halves.length === 2 ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right] : left;
-	if (groups.length !== 8 || groups.some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
-	return groups.map((g) => Number.parseInt(g, 16).toString(16));
+	const head = halves[0] ? halves[0].split(":") : [];
+	const tail = halves[1] ? halves[1].split(":") : [];
+	const parts = [...head, ...tail];
+	if (parts.some((part) => !/^[0-9a-f]{1,4}$/.test(part))) return null;
+	if (halves.length === 2 ? parts.length > 7 : parts.length !== 8) return null;
+	return [...head, ...Array<string>(8 - parts.length).fill("0"), ...tail].map((part) => Number.parseInt(part, 16));
 }
 
 /**
- * The part of a visitor's address the limits count by: an IPv4 address as
- * is, an IPv6 address by its /64. One connection gets a whole /64 (often
- * 2^64 addresses to choose from), so counting full IPv6 addresses let one
- * visitor be any number of visitors. An IPv4-mapped IPv6 address counts as
- * its IPv4 address.
+ * The /96 prefixes (first six groups) whose last 32 bits are an IPv4 address, as EmDash's clientNetwork reads them:
+ * IPv4-compatible (::a.b.c.d), IPv4-mapped (::ffff:a.b.c.d), IPv4-translated (::ffff:0:a.b.c.d) and NAT64
+ * (64:ff9b::a.b.c.d).
+ */
+const IPV4_IN_IPV6 = [
+	[0, 0, 0, 0, 0, 0],
+	[0, 0, 0, 0, 0, 0xffff],
+	[0, 0, 0, 0, 0xffff, 0],
+	[0x64, 0xff9b, 0, 0, 0, 0],
+];
+
+/** The IPv4 address inside an IPv6 one, dotted, or null. `::` and `::1` keep their IPv6 meaning. */
+function embeddedIpv4(groups: number[]): string | null {
+	const prefix = IPV4_IN_IPV6.findIndex((p) => p.every((group, i) => groups[i] === group));
+	if (prefix === -1 || (prefix === 0 && groups[6] === 0 && groups[7] <= 1)) return null;
+	return `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
+}
+
+/**
+ * The part of a visitor's address the limits count by, as EmDash 1.7 counts
+ * its own limits (clientNetwork in emdash/src/auth/rate-limit.ts): an IPv4
+ * address as is, an IPv6 address by its /64. One connection gets a whole /64
+ * (often 2^64 addresses to choose from), so counting full IPv6 addresses let
+ * one visitor be any number of visitors. An IPv6 address that carries an IPv4
+ * one (::ffff:a.b.c.d and the other forms above) counts as that IPv4 address.
+ * A zone id (%eth0) is dropped. Anything else is kept as it came (trimmed,
+ * lowercase), so a malformed value is its own key.
  */
 export function addressKey(raw: string): string {
 	const ip = raw.trim().toLowerCase().replace(/%.*$/, "");
 	if (!ip.includes(":")) return ip;
 	const groups = ipv6Groups(ip);
 	if (!groups) return ip;
-	if (groups.slice(0, 5).every((g) => g === "0") && groups[5] === "ffff") {
-		const [hi, lo] = [Number.parseInt(groups[6], 16), Number.parseInt(groups[7], 16)];
-		return `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
-	}
-	return `${groups.slice(0, 4).join(":")}::/64`;
+	return embeddedIpv4(groups) ?? `${groups.slice(0, 4).map((group) => group.toString(16)).join(":")}::/64`;
 }
