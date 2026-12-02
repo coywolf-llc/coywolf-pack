@@ -89,6 +89,26 @@ after(async () => {
 
 let lastIp = 0;
 
+/** EmDash's route source, as shipped. */
+const ROUTE_SOURCE = readFileSync(join(emdashDir, "src/astro/routes/api/auth/magic-link/send.ts"), "utf8");
+/**
+ * EmDash 1.7.0 (#5106) answers before it looks the address up: the lookup and the email run after the response,
+ * and its 100 to 250 ms pause for an unknown address is gone (where the host can run work after the response, as
+ * Workers can). 1.6.0 does both before it answers.
+ */
+const ANSWERS_FIRST = ROUTE_SOURCE.includes("canRunAfterResponse()");
+
+/** Waits for the work the route left for after the response (waitUntil), until none is left. */
+async function afterResponse() {
+	for (;;) {
+		// EmDash's after() hands its task to waitUntil a turn later.
+		await new Promise((resolve) => setImmediate(resolve));
+		const pending = globalThis.__waitUntil.splice(0);
+		if (!pending.length) return;
+		await Promise.allSettled(pending);
+	}
+}
+
 /**
  * A site: Astro's middleware runtime with `chain` as its middleware, EmDash's route at the end. `email` is
  * EmDash's email pipeline (locals.emdash.email). Records what the route was handed and how often each part ran.
@@ -127,12 +147,18 @@ async function site(chain, { available = true } = {}) {
 			const realSetTimeout = globalThis.setTimeout;
 			const timers = [];
 			globalThis.setTimeout = (fn, ms, ...rest) => (ms >= 50 && timers.push(Math.round(ms)), realSetTimeout(fn, ms, ...rest));
+			let answer;
 			try {
 				const response = await container.renderToResponse(endpoint, { routeType: "endpoint", request, locals: { emdash } });
-				return { status: response.status, headers: [...response.headers], body: await response.json(), timers };
+				// A copy: only the pauses taken until the answer is read count as the sender's wait.
+				answer = { status: response.status, headers: [...response.headers], body: await response.json(), timers: [...timers] };
 			} finally {
 				globalThis.setTimeout = realSetTimeout;
 			}
+			// EmDash 1.7.0 looks the address up and emails the link after it has answered (waitUntil): wait for that
+			// work, so what a test reads next (the emails sent) is everything this request caused.
+			await afterResponse();
+			return answer;
 		},
 	};
 }
@@ -185,7 +211,13 @@ test("a user's held request and a request for an address without an account get 
 	assert.deepEqual(held.body, SENT);
 	assert.equal(await ipCount("203.0.113.1"), 1, "EmDash counted the held request against its IP limit");
 	assert.equal(await ipCount("203.0.113.2"), 1);
+	assert.deepEqual(held.timers.length, stranger.timers.length, "the same pauses for both");
 	for (const [who, answer] of [["held", held], ["stranger", stranger]]) {
+		if (ANSWERS_FIRST) {
+			// 1.7.0: EmDash answers before it looks the address up, so nobody is paused; the pack adds no pause either.
+			assert.deepEqual(answer.timers, [], `${who}: no pause before the answer`);
+			continue;
+		}
 		assert.equal(answer.timers.length, 1, `${who}: one pause, EmDash's own`);
 		assert.ok(answer.timers[0] >= 100 && answer.timers[0] <= 250, `${who}: ${answer.timers[0]} ms`);
 	}
@@ -233,8 +265,16 @@ test("EmDash's schema accepts the held address, and its route still reads what t
 		assert.equal(magicLinkSendBody.safeParse({ email }).success, true, email);
 	}
 	// The route takes the request from its context and the address from the body, counts by IP before it looks at email, and pauses only for an unknown address.
-	const route = readFileSync(join(emdashDir, "src/astro/routes/api/auth/magic-link/send.ts"), "utf8");
+	const route = ROUTE_SOURCE;
 	assert.match(route, /POST: APIRoute = async \(\{ request, locals \}\)/);
 	assert.ok(route.indexOf("checkRateLimit(") < route.indexOf("email?.isAvailable()"), "EmDash's IP limit comes before its email check");
 	assert.ok(route.indexOf("email?.isAvailable()") < route.indexOf("sendMagicLink("));
+	// 1.7.0: the lookup and the email come after the answer where the host allows it, and only then is the pause for an
+	// unknown address dropped; the email check (503 with no provider) still comes before the answer.
+	if (ANSWERS_FIRST) {
+		assert.match(route, /const deferred = await canRunAfterResponse\(\);/);
+		assert.match(route, /delayWhenUnsent: !deferred,/);
+		assert.match(route, /if \(deferred\) \{\s*after\(async \(\) => \{[\s\S]*?await sendMagicLink\(config, adapter, email\);[\s\S]*?\}\);\s*\} else \{\s*await sendMagicLink\(config, adapter, email\);/);
+		assert.ok(route.indexOf("email?.isAvailable()") < route.indexOf("canRunAfterResponse()"));
+	}
 });

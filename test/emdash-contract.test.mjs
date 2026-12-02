@@ -1191,8 +1191,23 @@ test("scheduled run: EmDash leaves its cache purges to the host's scheduled hand
 	assert.equal(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version, emdashVersion, "EMDASH_CLOUDFLARE_DIR holds another release than the installed EmDash");
 	const worker = readFileSync(join(dir, "dist", "worker.mjs"), "utf8");
 	assert.match(worker, /app\.manifest\.cacheProvider\?\.\(\)/, changed);
-	for (const name of ["invalidatePublishedTags", "invalidateContentTags"]) assert.match(functionSource(worker, name), /await provider\.invalidate\(\{ tags \}\);/, changed);
-	assert.match(worker, /runScheduledTasks\(\{\s*onPublished: invalidatePublishedTags,\s*invalidateContentCache: invalidateContentTags[,\s]/, changed);
+	assert.match(functionSource(worker, "invalidateContentTags"), /await provider\.invalidate\(\{ tags \}\);/, changed);
+	if (/^1\.[56]\./.test(emdashVersion)) {
+		assert.match(functionSource(worker, "invalidatePublishedTags"), /await provider\.invalidate\(\{ tags \}\);/, changed);
+		assert.match(worker, /runScheduledTasks\(\{\s*onPublished: invalidatePublishedTags,\s*invalidateContentCache: invalidateContentTags[,\s]/, changed);
+	} else {
+		// 1.7.0 (emdash#5152): createScheduledHandler() purges with the provider unless it's asked to go through the
+		// default entrypoint's RPC method (invalidateViaDefaultEntrypoint, which needs EmDashWorker as the site's default
+		// export). The sites call it without options and export the pack's class, so the provider is still the way.
+		const create = functionSource(worker, "createScheduledHandler");
+		assert.match(create, /const invalidate = options\?\.invalidateViaDefaultEntrypoint \? invalidateDefaultEntrypointTags : invalidateContentTags;/, changed);
+		assert.match(create, /runScheduledTasks\(\{\s*onPublished: \(refs\) => invalidate\(\[\.\.\.new Set\(refs\.flatMap\(\(ref\) => \[ref\.collection, ref\.id\]\)\)\]\),\s*invalidateContentCache: invalidate[,\s]/, changed);
+		// The other way calls an RPC method the pack's class doesn't have: a site must not turn it on under stripTrackingParams.
+		assert.match(functionSource(worker, "invalidateDefaultEntrypointTags"), /await entrypoint\.emdashInvalidateCache\(tags\);/, changed);
+		// The handler object the sites spread (its scheduled is replaced by their own createScheduledHandler()) is made without options too.
+		assert.match(worker, /const scheduledHandler = createScheduledHandler\(\);/, changed);
+		assert.match(worker, /var worker_default = \{[^}]*\bscheduled: scheduledHandler\s*\};/, changed);
+	}
 	// 1.6.0: each run also waits up to 70 s for entries due within that window; the purges still run inside it.
 	if (!/^1\.5\./.test(emdashVersion)) assert.match(worker, /publishUpcomingWithinMs: PUBLISH_UPCOMING_WITHIN_MS/, changed);
 });
