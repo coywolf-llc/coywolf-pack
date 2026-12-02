@@ -246,7 +246,9 @@ test("EmDash's scheduled publishing: the provider it keeps on globalThis purges 
 	const previous = globalThis[KEY];
 	globalThis[KEY] = Promise.resolve(coywolfCloudflareCache(undefined));
 	try {
-		// @emdash-cms/cloudflare's createScheduledHandler and invalidatePublishedTags, as in 1.5.0.
+		// @emdash-cms/cloudflare's createScheduledHandler and invalidatePublishedTags, as in 1.5.0 and 1.6.0. EmDash 1.7.0
+		// inlines the same purge (`invalidate`, the provider unless invalidateViaDefaultEntrypoint is set): the contract
+		// test checks the shipped shape of each version.
 		const published = [
 			{ collection: "posts", id: "01A" },
 			{ collection: "posts", id: "01B" },
