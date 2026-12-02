@@ -48,6 +48,10 @@ const linker = (await import("./glossary-linker.ts")) as typeof import("./glossa
 const worker = (await import("./worker.ts")) as typeof import("./worker.js");
 // @ts-ignore -- as above.
 const wikidataApi = (await import("./wikidata.ts")) as typeof import("./wikidata.js");
+// @ts-ignore -- as above.
+const imageContext = (await import("./image-context.ts")) as typeof import("./image-context.js");
+// @ts-ignore -- as above.
+const styledImage = (await import("../customBlocks/styled-image.ts")) as typeof import("../customBlocks/styled-image.js");
 
 enrich.enrichIo.wait = async () => {};
 /** The entry lock's renewals, run by hand: a click here ends long before a real one would renew. */
@@ -221,6 +225,24 @@ function fakeSite(opts: { features?: Record<string, boolean>; settings?: Record<
 		["SVG", { id: "SVG", filename: "logo.svg", mimeType: "image/svg+xml", url: "/_emdash/api/media/file/logo.svg", alt: "", caption: "" }],
 	]);
 	storage.aiMedia.rows.set("M3", { data: { mediaId: "M3", filename: "three.png", url: "", suggestion: { alt: "Stored alt for three.", caption: "Stored caption for three.", title: "Three" }, status: "suggested", written: [], error: "", updated: "2026-11-01T00:00:00.000Z" }, revision: 0 });
+	/** The storage keys each click looked up for its Styled images (the D1 read, here the library's file names). */
+	const keyLookups: string[][] = [];
+	/** The site's media bases (none unless a test adds one), and how often a click read them. */
+	const mediaBases: string[] = [];
+	const baseReads = { count: 0 };
+	enrich.enrichIo.mediaBases = async () => {
+		baseReads.count++;
+		return [...mediaBases];
+	};
+	enrich.enrichIo.mediaIdsByKey = async (keys: string[]) => {
+		keyLookups.push([...keys]);
+		const out = new Map<string, string>();
+		for (const [id, m] of library) {
+			const storageKey = String(m.url).split("/").pop()!;
+			if (keys.includes(storageKey)) out.set(storageKey, id);
+		}
+		return out;
+	};
 	const wd = { searches: 0, busy: false };
 	const item: Item = { id: "E1", slug: "post", status: opts.status ?? "draft", data: { title: "Email I like", content: [para("b0", "Saved text.")], excerpt: "", featured_image: null }, seo: { description: null }, version: 1, updatedAt: "2026-11-20T00:00:00.000Z", liveRevisionId: null, draftRevisionId: null };
 	const items = new Map<string, Item>([["posts:E1", item]]);
@@ -322,6 +344,9 @@ function fakeSite(opts: { features?: Record<string, boolean>; settings?: Record<
 		kv,
 		storage,
 		library,
+		keyLookups,
+		mediaBases,
+		baseReads,
 		item,
 		items,
 		writes,
@@ -455,6 +480,7 @@ test("a click: one patch with the glossary.io links (possessive inside) and the 
 	assertDraftShapes(answer);
 	// Nothing from the draft is written to the entry: the route only answers.
 	assert.deepEqual(site.writes, []);
+	assert.deepEqual(site.keyLookups, [], "no Styled images in the draft: no storage key lookup");
 });
 
 /** Each operation's value has the shape EmDash 1.6's editorDraft.patch() takes for its field's type. */
@@ -1549,6 +1575,227 @@ test("a long field (185 paragraphs, over the 2,000 values an editor action could
 	assert.match(String(node(valueOf(answer, "content"), 185).alt), /^Model alt \d\.$/);
 	assert.equal((valueOf(answer, "content") as unknown[]).length, 186);
 	assert.equal(answer.toast.type, "success");
+});
+
+// ── Styled images (Custom Blocks' coywolf-image) ─────────────────
+
+const IMAGES_ONLY = { ai: true, "ai.imageText": true };
+const fileUrl = (name: string) => `/_emdash/api/media/file/${name}`;
+/** A Styled image block as the editor holds it: only the file's URL, and its own alt text and caption. */
+const styled = (key: string, image: unknown, more: Record<string, unknown> = {}) => ({ _type: styledImage.STYLED_IMAGE_TYPE, _key: key, image, alt: "", caption: "", className: "bordered", alignment: "center", ...more });
+const pictures = (content: unknown[]) => ({ title: "Pictures", content: [para("b1", "Pictures of things."), ...content], excerpt: "", featured_image: null });
+
+test("Styled images: text from the media library item first, then a stored suggestion, then the model, set on the block only where it's empty", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	const content = pictures([
+		styled("s1", fileUrl("four.png")),
+		styled("s2", fileUrl("three.png")),
+		styled("s3", `https://coywolf.com${fileUrl("one.png")}?w=800`),
+		styled("s4", fileUrl("two.png"), { alt: "A person wrote this." }),
+	]).content;
+	const answer = await site.click({ ...pictures([]), content });
+	assert.equal(answer.toast.type, "success");
+	assert.equal(answer.toast.message, "Wrote alt text for 3 and captions for 4 of 4 images. Review the changes, then save.");
+	assert.deepEqual(site.keyLookups, [["four.png", "three.png", "one.png", "two.png"]], "one lookup, each key once");
+	const patched = valueOf(answer, "content") as unknown[];
+	assert.equal(node(patched, 1).alt, "Library alt for the featured image.");
+	assert.match(String(node(patched, 1).caption), /^Model caption \d\.$/);
+	assert.deepEqual([node(patched, 2).alt, node(patched, 2).caption], ["Stored alt for three.", "Stored caption for three."]);
+	assert.match(String(node(patched, 3).alt), /^Model alt \d\.$/);
+	assert.match(String(node(patched, 3).caption), /^Model caption \d\.$/);
+	assert.equal(node(patched, 4).alt, "A person wrote this.", "text a person wrote is never replaced");
+	assert.match(String(node(patched, 4).caption), /^Model caption \d\.$/);
+	assert.deepEqual(node(patched, 1), { ...(content[1] as object), alt: node(patched, 1).alt, caption: node(patched, 1).caption }, "only the alt text and caption change");
+	// Paid for: M4's caption, M1 and M2 (the stored suggestion and the library's alt text cost nothing), each with the block's place in the text.
+	assert.equal(visionCalls(m), 3);
+	assert.ok(m.calls.filter((c) => c.image).every((c) => c.user.endsWith(`Pictures of things.\n${imageContext.CONTEXT_MARKER}`)), "the model sees where each Styled image sits");
+	assert.deepEqual(
+		answer.review!.images.map((i) => [i.field, i.mediaId, i.filename, Boolean(i.alt), Boolean(i.caption)]),
+		[["content", "M4", "four.png", true, true], ["content", "M3", "three.png", true, true], ["content", "M1", "one.png", true, true], ["content", "M2", "two.png", false, true]],
+	);
+	assert.deepEqual([answer.review!.leftAlone, answer.review!.remaining], [0, 0]);
+	assertDraftShapes(answer);
+	assert.deepEqual(site.writes, []);
+});
+
+test("the same file in an image block and a Styled image: one model call, and both get its text", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	const answer = await site.click(pictures([img("i1", "M1"), styled("s1", fileUrl("one.png"))]));
+	assert.equal(visionCalls(m), 1);
+	const patched = valueOf(answer, "content") as unknown[];
+	assert.deepEqual([node(patched, 1).alt, node(patched, 1).caption], ["Model alt 1.", "Model caption 1."]);
+	assert.deepEqual([node(patched, 2).alt, node(patched, 2).caption], ["Model alt 1.", "Model caption 1."]);
+	assert.equal(answer.toast.message, "Wrote alt text for 2 and captions for 2 of 2 images. Review the changes, then save.");
+});
+
+test("Styled images not matched to the media library, SVGs and dismissed ones are left alone, and counted", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	site.storage.aiMedia.rows.set("M2", { data: { mediaId: "M2", filename: "two.png", url: "", suggestion: { alt: "Dismissed.", caption: "Dismissed.", title: "" }, status: "dismissed", written: [], error: "", updated: "" }, revision: 0 });
+	const alone = [
+		styled("x1", "https://example.com/photo.png"),
+		// Another host's file of the same name as one in the library: never that item's text.
+		styled("x2", "https://other.com/_emdash/api/media/file/one.png"),
+		styled("x3", "https://media.coywolf.com/one.png"),
+		// Not in the library (deleted, or replaced since).
+		styled("x4", fileUrl("gone.png")),
+		styled("x5", fileUrl("logo.svg")),
+		styled("x6", fileUrl("two.png")),
+	];
+	assert.deepEqual(await site.click(pictures(alone)), told("info", enrich.leftAlone(6)));
+	assert.equal(visionCalls(m), 0);
+	assert.deepEqual(site.keyLookups, [["gone.png", "logo.svg", "two.png"]], "only this site's own file URLs are looked up");
+	// With one that gets text, the review counts the rest.
+	const answer = await site.click(pictures([...alone, styled("s1", fileUrl("one.png"))]));
+	assert.equal(answer.toast.message, "Wrote alt text for 1 and captions for 1 of 7 images. Review the changes, then save.");
+	assert.deepEqual([answer.review!.images.map((i) => i.mediaId), answer.review!.leftAlone], [["M1"], 6]);
+	const patched = valueOf(answer, "content") as unknown[];
+	for (let i = 1; i <= 6; i++) assert.deepEqual([node(patched, i).alt, node(patched, i).caption], ["", ""], String(node(patched, i).image));
+});
+
+test("Styled images on the site's media host (as \"Rewrite to media host\" leaves them) get their text; a lookalike, another site's host and a resized size don't", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	// Only file-route paths: the media bases aren't read at all.
+	await site.click(pictures([styled("s0", fileUrl("gone.png"))]));
+	assert.equal(site.baseReads.count, 0);
+	site.keyLookups.length = 0;
+	site.mediaBases.push("https://media.coywolf.com");
+	const content = pictures([
+		styled("s1", "https://media.coywolf.com/four.png"),
+		styled("s2", "https://media.coywolf.com/one.png?v#x"),
+		// A lookalike host, another site's media host, a resized size, and another path on the host.
+		styled("x1", "https://media.coywolf.com.evil.com/one.png"),
+		styled("x2", "https://media.wellbeing.io/one.png"),
+		styled("x3", "https://media.coywolf.com/s/800/one.png"),
+		styled("x4", "https://media.coywolf.com/uploads/one.png"),
+	]).content;
+	const answer = await site.click({ ...pictures([]), content });
+	assert.equal(site.baseReads.count, 1, "read once per round");
+	assert.deepEqual(site.keyLookups, [["four.png", "one.png"]], "only the files on this site's own media host are looked up");
+	assert.equal(answer.toast.message, "Wrote alt text for 2 and captions for 2 of 6 images. Review the changes, then save.");
+	const patched = valueOf(answer, "content") as unknown[];
+	assert.equal(node(patched, 1).alt, "Library alt for the featured image.");
+	assert.match(String(node(patched, 1).caption), /^Model caption \d\.$/);
+	assert.match(String(node(patched, 2).alt), /^Model alt \d\.$/);
+	assert.equal(node(patched, 2).image, "https://media.coywolf.com/one.png?v#x", "the URL stays as it was");
+	for (let i = 3; i <= 6; i++) assert.deepEqual([node(patched, i).alt, node(patched, i).caption], ["", ""], String(node(patched, i).image));
+	assert.deepEqual([answer.review!.images.map((i) => i.mediaId), answer.review!.leftAlone], [["M4", "M1"], 4]);
+	assert.equal(visionCalls(m), 2);
+	assert.ok(m.calls.filter((c) => c.image).every((c) => c.user.endsWith(`Pictures of things.\n${imageContext.CONTEXT_MARKER}`)), "the model sees where each one sits");
+});
+
+test("the media bases can't be read: Styled images on the media host are left alone, and the file-route ones still get their text", async () => {
+	reset();
+	model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	enrich.enrichIo.mediaBases = async () => {
+		throw new Error("no settings");
+	};
+	const answer = await site.click(pictures([styled("s1", "https://media.coywolf.com/one.png"), styled("s2", fileUrl("two.png"))]));
+	assert.deepEqual(site.keyLookups, [["two.png"]]);
+	assert.deepEqual([answer.review!.images.map((i) => i.mediaId), answer.review!.leftAlone], [["M2"], 1]);
+});
+
+test("a Styled image without an image, or with a URL its page refuses, isn't an image: nothing is looked up or counted", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	const none = [styled("e1", ""), styled("e2", "   "), styled("e3", 42), styled("e4", "javascript:alert(1)"), styled("e5", "//other.com/_emdash/api/media/file/one.png"), styled("e6", "/\\other.com/_emdash/api/media/file/one.png"), { _type: styledImage.STYLED_IMAGE_TYPE, _key: "e7" }];
+	assert.deepEqual(await site.click(pictures(none)), told("info", enrich.TOASTS.nothingToAdd), "as for the entry without them");
+	assert.deepEqual(await site.click(pictures([])), told("info", enrich.TOASTS.nothingToAdd));
+	assert.deepEqual([visionCalls(m), site.keyLookups.length], [0, 0]);
+});
+
+test("a Styled image's text is what its page prints: alt text on one line and cut to 1,000 characters, a caption cut to 2,000; the review shows the same", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	const longAlt = `A first line.\nA second line.   ${"x".repeat(1_500)}`;
+	const longCaption = "y".repeat(2_500);
+	site.library.set("M1", { ...site.library.get("M1")!, alt: longAlt, caption: longCaption });
+	const answer = await site.click(pictures([styled("s1", fileUrl("one.png")), img("i1", "M1")]));
+	assert.equal(visionCalls(m), 0, "the library has both");
+	const block = node(valueOf(answer, "content"), 1);
+	const page = styledImage.normalizeStyledImage({ alt: longAlt, caption: longCaption });
+	assert.deepEqual([block.alt, block.caption], [page.alt, page.caption]);
+	assert.ok(String(block.alt).startsWith("A first line. A second line. xxx") && String(block.alt).length <= 1_000);
+	assert.equal(String(block.caption).length, 2_000);
+	assert.deepEqual([answer.review!.images[0].alt, answer.review!.images[0].caption], [block.alt, block.caption]);
+	assert.equal(node(valueOf(answer, "content"), 2).alt, longAlt, "an image block's text is as before");
+});
+
+test("Styled images: at most 8 described per click, the rest on the next round", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	for (let i = 0; i < 10; i++) site.library.set(`N${i}`, { id: `N${i}`, filename: `n${i}.png`, mimeType: "image/png", url: fileUrl(`n${i}.png`), alt: "", caption: "" });
+	const first = await site.click(pictures(Array.from({ length: 10 }, (_, i) => styled(`n${i}`, fileUrl(`n${i}.png`)))));
+	assert.equal(visionCalls(m), 8);
+	assert.equal(first.toast.message, "Wrote image text for 8 of 10 images. Click AI Enrich again for the rest. Review the changes, then save.");
+	assert.equal(first.more, true, "only the per-request cap stopped it: the panel asks again");
+	assert.deepEqual(first.progress, { imagesDone: 8, imagesTotal: 10 });
+	assert.deepEqual([first.review?.remaining, first.review?.leftAlone], [2, 0]);
+	const second = await site.click({ ...pictures([]), content: valueOf(first, "content") });
+	assert.equal(visionCalls(m), 10, "the last two");
+	assert.equal(second.toast.message, "Wrote alt text for 2 and captions for 2 of 2 images. Review the changes, then save.");
+	assert.equal(second.more, undefined);
+	const blocks = valueOf(second, "content") as Array<Record<string, unknown>>;
+	assert.equal(blocks.filter((b) => b._type === styledImage.STYLED_IMAGE_TYPE && b.alt && b.caption).length, 10);
+});
+
+test("the Styled images' lookup failing: the other images still get their text, and the toast says what went wrong", async () => {
+	reset();
+	model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	enrich.enrichIo.mediaIdsByKey = async () => {
+		throw new Error("D1 is down");
+	};
+	const answer = await site.click(pictures([img("i1", "M1"), styled("s1", fileUrl("two.png"))]));
+	assert.equal(answer.toast.type, "error");
+	assert.equal(
+		answer.toast.message,
+		"The Styled images couldn't be matched to the media library: D1 is down. Click again to retry: what was already paid for is kept. Wrote alt text for 1 and captions for 1 of 2 images. Review the changes, then save.",
+	);
+	const patched = valueOf(answer, "content") as unknown[];
+	assert.deepEqual([node(patched, 1).alt, node(patched, 1).caption], ["Model alt 1.", "Model caption 1."]);
+	assert.deepEqual([node(patched, 2).alt, node(patched, 2).caption], ["", ""]);
+	assert.deepEqual([answer.review!.images.map((i) => i.mediaId), answer.review!.leftAlone], [["M1"], 0], "the toast says why the Styled image has none");
+	assert.ok(site.log.some((l) => l.startsWith("warn AI Enrich: the Styled images couldn't be matched to the media library")));
+});
+
+test("a made-up request with hundreds of Styled images: at most 200 storage keys are looked up", async () => {
+	reset();
+	model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	const answer = await site.click(pictures(Array.from({ length: 260 }, (_, i) => styled(`x${i}`, fileUrl(`x${i}.png`)))));
+	assert.deepEqual(site.keyLookups.map((keys) => keys.length), [200]);
+	assert.deepEqual(answer, told("info", enrich.leftAlone(260)), "none is in the library");
+});
+
+test("publishing a draft whose Styled image got its text from the click promotes the staged analysis: no new job, no model call", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite();
+	const fields = { ...draftFields(), content: [para("b1", "I use Fastmail for email, and Google's search too."), styled("s1", fileUrl("two.png"))], featured_image: null };
+	const answer = await site.click(fields);
+	assert.match(String(node(valueOf(answer, "content"), 1).caption), /^Model caption \d\.$/);
+	const staged = site.storage.aiDrafts.value<DraftRecord>("posts:E1")!;
+	assert.equal(staged.textHashes.length, 2, "before and after the Styled image's caption");
+	const paid = m.calls.length;
+	await site.publish(applied(fields, answer));
+	assert.equal(m.calls.length, paid);
+	assert.equal(site.storage.aiQueue.rows.size, 0, "nothing queued");
+	assert.equal(site.storage.aiDrafts.rows.size, 0, "the staged analysis is the entry's now");
+	const record = site.storage.aiEntries.value<EntryRecord>("posts:E1")!;
+	assert.equal(record.status, "ok");
+	assert.equal(record.textHash, (await textOf(site, applied(fields, answer))).textHash);
 });
 
 // ── The publish, its job, and the retry pass ─────────────────────

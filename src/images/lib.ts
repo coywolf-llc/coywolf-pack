@@ -107,8 +107,8 @@ export function imageCdn(): string | null {
 	return storageBase ?? packHost;
 }
 
-/** Every base under which a media-library file can appear as <base>/<file>, the host in use first. */
-function mediaBases(): string[] {
+/** Every base under which a media-library file can appear as <base>/<file>, the host in use first (AI Enrich matches Styled images by them too). */
+export function mediaBases(): string[] {
 	return [...new Set([imageCdn(), storagePrefix, savedBase].filter((b): b is string => Boolean(b)))];
 }
 

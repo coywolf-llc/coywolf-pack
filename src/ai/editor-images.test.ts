@@ -1,6 +1,7 @@
 /**
  * Unit tests for AI Enrich's image text (src/ai/editor-images.ts): which images
- * miss text, filling only what's empty, and the size of a value as JSON.
+ * miss text (Styled images too), filling only what's empty, and the size of a
+ * value as JSON.
  * Run: node --import ./test/ts-resolve.mjs --test src/ai/editor-images.test.ts
  */
 import assert from "node:assert/strict";
@@ -10,6 +11,8 @@ import { test } from "node:test";
 import * as EI from "./editor-images.ts";
 
 const images = EI as typeof import("./editor-images.js");
+// @ts-ignore -- as above.
+const { STYLED_IMAGE_TYPE } = (await import("../customBlocks/styled-image.ts")) as typeof import("../customBlocks/styled-image.js");
 
 const img = (key: string, ref: unknown, more: Record<string, unknown> = {}) => ({ _type: "image", _key: key, asset: { _type: "reference", _ref: ref, url: `/_emdash/api/media/file/${key}.png` }, ...more });
 const para = (text: string) => ({ _type: "block", _key: `b-${text.length}`, style: "normal", markDefs: [], children: [{ _type: "span", _key: "s", text, marks: [] }] });
@@ -72,6 +75,49 @@ test("filling sets only what's empty, on a copy", () => {
 	assert.equal(out[0], content[0], "untouched blocks are shared, not copied");
 	const field = images.withImageText({ id: "M7", alt: "", caption: "Kept." }, [{ path: [], alt: "Field alt.", caption: "Not this." }]);
 	assert.deepEqual(field, { id: "M7", alt: "Field alt.", caption: "Kept." });
+});
+
+const styled = (key: string, image: unknown, more: Record<string, unknown> = {}) => ({ _type: STYLED_IMAGE_TYPE, _key: key, image, className: "bordered", alignment: "center", link: "https://example.com/", ...more });
+
+test("Styled images (coywolf-image, the type styled-image.ts names): a slot with the block's URL and no media item yet, at any depth, in document order", () => {
+	const data = {
+		content: [
+			img("i1", "M1"),
+			styled("s1", " /_emdash/api/media/file/one.png "),
+			styled("s2", "/_emdash/api/media/file/two.png", { alt: "A person wrote this.", caption: "And this." }),
+			styled("s3", "/_emdash/api/media/file/three.png", { alt: "Written.", caption: "" }),
+			styled("s4", ""),
+			styled("s5", 42),
+			{ _type: STYLED_IMAGE_TYPE, _key: "s6" },
+			img("i2", "M2"),
+			{ _type: "coywolf-details", _key: "d1", summary: "More", body: [para("Inside."), styled("s7", "https://coywolf.com/_emdash/api/media/file/seven.png", { caption: "Has one." })] },
+		],
+	};
+	const slots = images.imageSlots(data, ["content"], []);
+	assert.deepEqual(
+		slots.map((s) => [s.mediaId, s.url, s.needsAlt, s.needsCaption, s.path]),
+		[
+			["M1", undefined, true, true, [0]],
+			[null, "/_emdash/api/media/file/one.png", true, true, [1]],
+			[null, "/_emdash/api/media/file/three.png", false, true, [3]],
+			["M2", undefined, true, true, [7]],
+			[null, "https://coywolf.com/_emdash/api/media/file/seven.png", true, false, [8, "body", 1]],
+		],
+		"one with both is left out, and so is one without an image",
+	);
+});
+
+test("filling a Styled image sets only its empty alt text and caption, on a copy; its other fields stay", () => {
+	const content = [styled("s1", "/_emdash/api/media/file/one.png"), styled("s2", "/_emdash/api/media/file/two.png", { alt: "Mine.", caption: "" })];
+	const before = structuredClone(content);
+	const out = images.withImageText(content, [
+		{ path: [0], alt: "New alt.", caption: "New caption." },
+		{ path: [1], alt: "Never this.", caption: "A caption." },
+	]) as Array<Record<string, unknown>>;
+	assert.deepEqual(content, before, "the input is unchanged");
+	assert.deepEqual(out[0], { ...content[0], alt: "New alt.", caption: "New caption." });
+	assert.deepEqual(out[1], { ...content[1], caption: "A caption." }, "text a person wrote stays");
+	assert.deepEqual([out[0].className, out[0].alignment, out[0].link, out[0].image], ["bordered", "center", "https://example.com/", "/_emdash/api/media/file/one.png"]);
 });
 
 test("jsonBytes counts UTF-8 bytes of the JSON (the route's 2 MiB body cap)", () => {

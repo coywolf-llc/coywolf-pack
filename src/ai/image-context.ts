@@ -33,6 +33,66 @@ function keyOfUrl(url: string): string | null {
 	}
 }
 
+/** A media library file's path on the site (EmDash's file route), with one segment after it: the storage key. */
+const LOCAL_FILE_PATH = /^\/_emdash\/api\/media\/file\/[^/]+$/;
+
+/** A storage key as a URL's last segment gives it (decoded), or null for none, a dot segment or one too long to be a key. */
+function keyOfSegment(path: string): string | null {
+	const key = keyOfUrl(path);
+	return key && key !== "." && key !== ".." && key.length <= 255 ? key : null;
+}
+
+/**
+ * The storage key of this site's own media file URL, or null. Two forms count:
+ * - EmDash's file route, /_emdash/api/media/file/<key>, relative or absolute on the site's origin;
+ * - <base>/<key> under one of `mediaBases`, the site's own media bases (its media host, EmDash's storage publicUrl;
+ *   mediaBases() in src/images/lib.ts). The pack's "Rewrite to media host" tool (src/wpImport/pack.ts) and EmDash
+ *   with a publicUrl write these. Only the file itself: a resized or stored size (/s/…, /v1/…) has more segments.
+ *
+ * Read as a browser requests it (dot segments resolved, query and fragment dropped), then the key decoded as
+ * keyOfUrl does. Any other host, a base that isn't listed, EmDash's asset route or an absolute file-route URL when
+ * the site's URL isn't known gives null: imports keep file names as storage keys ("Photo.JPG"), so a file of that
+ * name elsewhere could otherwise match another image in the library. This file has no settings: the caller passes
+ * the bases.
+ */
+export function localMediaKey(url: string, siteUrl?: string | null, mediaBases: readonly string[] = []): string | null {
+	const raw = url.trim();
+	const relative = raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\");
+	if (!relative && !/^https?:\/\//i.test(raw)) return null;
+	let site: URL | null = null;
+	try {
+		site = siteUrl ? new URL(siteUrl) : null;
+	} catch {
+		site = null;
+	}
+	const base = site?.origin ?? "https://site.invalid";
+	let parsed: URL;
+	try {
+		parsed = new URL(raw, base);
+	} catch {
+		return null;
+	}
+	if (parsed.username || parsed.password) return null;
+	if ((relative || site) && parsed.origin === base && LOCAL_FILE_PATH.test(parsed.pathname)) return keyOfSegment(parsed.pathname);
+	if (relative) return null;
+	for (const mediaBase of mediaBases) {
+		let host: URL;
+		try {
+			host = new URL(mediaBase);
+		} catch {
+			continue;
+		}
+		// A base is an http(s) origin with an optional path and nothing else (as src/images/lib.ts keeps them).
+		if (!/^https?:$/.test(host.protocol) || host.username || host.password || host.search || host.hash) continue;
+		const prefix = `${host.pathname.replace(/\/+$/, "")}/`;
+		if (parsed.origin !== host.origin || !parsed.pathname.startsWith(prefix)) continue;
+		const rest = parsed.pathname.slice(prefix.length);
+		if (!rest || rest.includes("/")) continue;
+		return keyOfSegment(rest);
+	}
+	return null;
+}
+
 /**
  * Whether a Portable Text image block shows this media item: by id, or by its
  * storage key in `_ref` or `url` (as EmDash's usage extractor reads them). A

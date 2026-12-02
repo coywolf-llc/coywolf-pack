@@ -1810,3 +1810,14 @@ test("AI Enrich's route body: EmDash reads at most 1 MiB of a declared JSON body
 	assert.ok(MAX_BODY_BYTES > types.PLUGIN_ROUTE_DEFAULT_BODY_BYTES && MAX_BODY_BYTES <= types.PLUGIN_ROUTE_MAX_BODY_BYTES);
 	assert.match(readFileSync(join(root, "src/ai/routes.ts"), "utf8"), /"ai\/editor-enrich": definePluginRoute\(\{\s*permission: "plugins:manage",\s*methods: \["POST"\],\s*request: \{ body: "json", maxBytes: MAX_BODY_BYTES \},/);
 });
+
+test("AI Enrich and Styled images: the editor keeps a custom block's fields (all but _type, _key, id, url and _ keys), so the alt text and caption a patch sets survive the remount", () => {
+	const customBlockData = new Function(`return (${functionSource(admin, "customBlockData")});`)();
+	const block = { _type: "coywolf-image", _key: "k1", image: "/_emdash/api/media/file/01KEY.webp", alt: "Alt.", caption: "Caption.", className: "bordered", alignment: "center", displayWidth: "400", link: "https://coywolf.com/", linkBlank: "true" };
+	const { _type, _key, ...fields } = block;
+	assert.deepEqual(customBlockData(block), fields);
+	assert.deepEqual(customBlockData({ ...block, id: "x", url: "y", _internal: 1 }), fields, "only these are dropped");
+	// Into the editor (the block's data), and back to Portable Text (that data, as the block's fields).
+	assert.match(functionSource(admin, "convertCustomBlock"), /data: customBlockData\(block\),/);
+	assert.match(admin, /case "pluginBlock": \{[\s\S]{0,1500}?\.\.\.data,\s*_type: blockType,\s*_key: blockKey\s*\};/);
+});

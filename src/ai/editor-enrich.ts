@@ -7,7 +7,11 @@
  * - glossary.io links by the same rules as after publishing (planEntryLinks),
  *   possessives moved inside them;
  * - alt text and captions for the images that have none, in the entry's own
- *   image blocks and image fields. Text a person wrote is never replaced;
+ *   image blocks, Custom Blocks' Styled images and image fields. Text a person
+ *   wrote is never replaced. A Styled image stores only its file's URL: its
+ *   media library item is found by the storage key in this site's own file
+ *   URLs, on the site or on its media host (one D1 read,
+ *   enrichIo.mediaIdsByKey), and any other is left alone;
  * - the meta description (seo.description), only when the draft has none.
  *
  * The draft comes from an admin's browser, not from EmDash: every value is
@@ -25,13 +29,18 @@
  */
 import type { CollectionSchemaInfo, PluginContext, StorageCollection } from "emdash";
 
+import { databaseFor } from "../core/database.js";
+import { batchedAll } from "../core/d1-batch.js";
 import { type FeatureMap, ctxFeatures, isOn } from "../core/features.js";
+import { normalizeStyledImage } from "../customBlocks/styled-image.js";
+import { mediaBases } from "../images/lib.js";
+import { refreshMediaHost } from "../images/settings.js";
 import { afterResponse } from "../shared.js";
 import { type ImageFill, type ImageSlot, LEFT_ALONE_REASON, REVIEW_HINT, imageSlots, jsonBytes, withImageText } from "./editor-images.js";
 import { glossaryFor, isGlossarySite } from "./glossary.js";
 import { type EntryLinkPlan, type LinkMemo, linkConfig, linkMemos, livePlanned, planEntryLinks, plannedApplied, unseenMemo } from "./glossary-linker.js";
 import { glossarySlug, glossarySlugsIn } from "./glossary-links.js";
-import { buildImageContext } from "./image-context.js";
+import { buildImageContext, localMediaKey } from "./image-context.js";
 import { type Entity, type ImageText, type QueueJob, type StageCache, queueId } from "./logic.js";
 import {
 	type AiOptions,
@@ -135,13 +144,39 @@ const TITLE_MAX = 500;
 /** EmDash's limit on seo.description (the editor refuses a longer one); the pack's own are 155 characters. */
 const SEO_DESCRIPTION_MAX = 500;
 
-/** Waits between tries for the AI lock, and the lock's renewal timer (tests replace them). */
+/** Waits between tries for the AI lock, the lock's renewal timer, and the Styled images' media bases and lookup (tests replace them). */
 export const enrichIo = {
 	wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
 	/** Run `beat` every `ms` until the returned function is called. */
 	every: (ms: number, beat: () => void): (() => void) => {
 		const timer = setInterval(beat, ms);
 		return () => clearInterval(timer);
+	},
+	/**
+	 * The site's own media bases (its media host, EmDash's storage publicUrl), read afresh as the WordPress Migration's
+	 * "Rewrite to media host" does: a Styled image it rewrote holds <base>/<key>. None when they can't be read.
+	 */
+	mediaBases: async (): Promise<string[]> => {
+		await refreshMediaHost().catch(() => undefined);
+		return mediaBases();
+	},
+	/** Media ids by storage key (one D1 read per 90 keys); keys not in the library are left out, and so is everything without a database. */
+	mediaIdsByKey: async (keys: string[]): Promise<Map<string, string>> => {
+		const out = new Map<string, string>();
+		const db = await databaseFor();
+		if (!db || !keys.length) return out;
+		// D1 allows at most 100 bound parameters per query. storage_key is indexed (idx_media_storage_key, EmDash 1.6.0).
+		type Row = { id: unknown; storage_key: unknown };
+		const reads: Array<Promise<Row[]>> = [];
+		for (let i = 0; i < keys.length; i += 90) {
+			const batch = keys.slice(i, i + 90);
+			const marks = batch.map(() => "?").join(",");
+			reads.push(batchedAll<Row>(db, db.prepare(`SELECT id, storage_key FROM media WHERE storage_key IN (${marks})`).bind(...batch)));
+		}
+		for (const rows of await Promise.all(reads)) {
+			for (const row of rows) if (typeof row.id === "string" && typeof row.storage_key === "string") out.set(row.storage_key, row.id);
+		}
+		return out;
 	},
 };
 
@@ -410,12 +445,13 @@ async function enrichEntry(ctx: PluginContext, options: AiOptions, s: Settings, 
 
 	const t0 = await entryText(ctx, collection, data, s, features);
 	const links = run.links && Boolean(t0);
+	// A Styled image whose URL its page refuses (javascript:, //host) shows nothing: it isn't an image.
 	const slots = run.images
 		? imageSlots(
 				data,
 				ptFields.filter((f) => patchable.has(f)),
 				bySort.filter((f) => f.type === "image" && patchable.has(f.slug)).map((f) => f.slug),
-			)
+			).filter((slot) => slot.url === undefined || Boolean(normalizeStyledImage({ image: slot.url }).src))
 		: [];
 	if (!t0 && !slots.length) return toast("info", TOASTS.nothingThere);
 
@@ -521,6 +557,30 @@ async function enrichEntry(ctx: PluginContext, options: AiOptions, s: Settings, 
 	const filenames = new Map<string, string>();
 	const imageTask = async () => {
 		if (!slots.length || !ctx.media) return;
+		// Styled images: the media item named by this site's own file URL (on the site or its media host). Their lookup
+		// failing leaves only them alone.
+		const keyById = new Map<string, string>();
+		const styled = new Map<ImageSlot, string>();
+		const bases = slots.some((slot) => slot.url !== undefined && /^https?:\/\//i.test(slot.url)) ? await enrichIo.mediaBases().catch(() => []) : [];
+		for (const slot of slots) {
+			const storageKey = slot.url === undefined ? null : localMediaKey(slot.url, ctx.site?.url, bases);
+			if (storageKey) styled.set(slot, storageKey);
+		}
+		const keys = [...new Set(styled.values())].slice(0, MAX_IMAGES);
+		if (keys.length) {
+			try {
+				const found = await enrichIo.mediaIdsByKey(keys);
+				for (const [slot, storageKey] of styled) {
+					const mid = found.get(storageKey);
+					if (!mid) continue;
+					slot.mediaId = mid;
+					keyById.set(mid, storageKey);
+				}
+			} catch (error) {
+				ctx.log.warn("AI Enrich: the Styled images couldn't be matched to the media library", { entry: key, error: String(error).slice(0, 300) });
+				issues.image ??= { kind: "trouble", what: "The Styled images couldn't be matched to the media library", reason: reasonOf(error) };
+			}
+		}
 		// A real entry has far fewer: the rest (a made-up request's) are left as they are.
 		const ids = [...new Set(slots.map((slot) => slot.mediaId).filter((v): v is string => Boolean(v)))].slice(0, MAX_IMAGES);
 		if (!ids.length) return;
@@ -539,8 +599,10 @@ async function enrichEntry(ctx: PluginContext, options: AiOptions, s: Settings, 
 				if (!slot.mediaId) continue;
 				const m = media.get(slot.mediaId);
 				const suggestion = suggestionOf(slot.mediaId);
-				const alt = slot.needsAlt ? m?.alt?.trim() || suggestion?.alt?.trim() || "" : "";
-				const caption = slot.needsCaption ? m?.caption?.trim() || suggestion?.caption?.trim() || "" : "";
+				let alt = slot.needsAlt ? m?.alt?.trim() || suggestion?.alt?.trim() || "" : "";
+				let caption = slot.needsCaption ? m?.caption?.trim() || suggestion?.caption?.trim() || "" : "";
+				// A Styled image's text as its page prints it: alt text on one line, both cut to the block's limits.
+				if (slot.url !== undefined) ({ alt, caption } = normalizeStyledImage({ alt, caption }));
 				if (alt || caption) filled.set(slot, { ...(alt ? { alt } : {}), ...(caption ? { caption } : {}) });
 			}
 		};
@@ -567,7 +629,7 @@ async function enrichEntry(ctx: PluginContext, options: AiOptions, s: Settings, 
 				if (Date.now() >= limits.deadline!) return void pendingIds.add(mid);
 				const m = media.get(mid)!;
 				try {
-					const suggestion = await describeImage(ctx, options, s, m, buildImageContext(title, fields, mid, null), `media:${mid}`, budget, limits);
+					const suggestion = await describeImage(ctx, options, s, m, buildImageContext(title, fields, mid, keyById.get(mid) ?? null), `media:${mid}`, budget, limits);
 					fresh.set(mid, suggestion);
 					progressed = true;
 					let written: string[] = [];
