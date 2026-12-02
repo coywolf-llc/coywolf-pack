@@ -22,7 +22,7 @@ Sites that used Coywolf's WordPress plugins (Video Manager, Coywolf SEO, Custom 
 | Self-closing third-party blocks (all their content is in settings) | Dropped without a trace | Prepare lists them under **Blocks EmDash will drop**; rebuild them by hand |
 | `&#91;` and bold markup in code blocks | Shown as literal text | Prepare cleans them |
 | Co-authors and guest authors (Co-Authors Plus, PublishPress Authors) | Each post is credited to its WordPress user only | Step 3, **Co-authors and guest authors** |
-| Category parents and page parents (`/{parent}/{child}/` URLs) | Every category is top level; pages lose their parent | Step 4, **Category and page parents**, with `{termpath:category}` and `{pagepath}` in [Content URLs](content-urls.md); then [Child Pages](child-pages.md) to keep page parents in the editor |
+| Category parents and page parents (`/{parent}/{child}/` URLs) | Pages lose their parent. Categories do too on imports made before EmDash 1.7.0 | Step 4, **Category and page parents**, with `{termpath:category}` and `{pagepath}` in [Content URLs](content-urls.md); then [Child Pages](child-pages.md) to keep page parents in the editor |
 | `/wp-content/` URLs EmDash's URL rewrite misses: other blocks' fields (a testimonial photo, a video poster or caption track), `-scaled`, `-rotated` and image-editor copies of large images, files that were never media-library attachments, theme and plugin files (since EmDash 1.2.0 its rewrite also covers HTML blocks, embeds, links in text and tables, file and button blocks, covers, and `-1024x683` size variants of attachments) | Still point at the old site, and break when it goes away | Step 5, **Old-site media URLs**: matches, imports, rewrites and redirects them |
 | Old slugs (`_wp_old_slug`, which WordPress redirects by itself) and redirect plugins' rules (Redirection, Rank Math, Yoast SEO Premium, Coywolf SEO) | Not in the export | Step 6, **Redirects from WordPress** |
 | `/wp-content/uploads/` URLs that other sites and image search link to | 404 | Step 5 adds a redirect for every old file URL it matched |
@@ -55,7 +55,7 @@ Every step is on the **WordPress Migration** page, in this order. Steps that cha
 3. **Import** the prepared file under **Settings → Import** with EmDash's importer, including its media (attachments) and its URL rewrite. Map WordPress authors to users as you like. (EmDash 1.5+ also has `npx emdash import wordpress`, which converts an export into JSON files on your computer instead of importing it into the site. It has its own `--prepare` step, which isn't this one: these steps assume the admin importer.)
 4. **Convert imported content** (step 2) → **Dry run**. It should list nothing, because entries convert as they're imported. If the module (or a block) was off during the import, run **Convert**.
 5. **Co-authors and guest authors** (step 3) → **Dry run**, then **Create bylines and credit posts**.
-6. **Category and page parents** (step 4) → **Dry run**, then **Set category parents**. Paste the `pageParents` it shows into `coywolfPlugin()`, and use `{termpath:category}` and `{pagepath}` in `urls`.
+6. **Category and page parents** (step 4) → **Dry run**, then **Set category parents**. Paste the `pageParents` it shows into `coywolfPlugin()`, and use `{termpath:category}` and `{pagepath}` in `urls`. On an import made with EmDash 1.7.0 or later, the dry run should list every category as **Already set**: the `pageParents` it shows are the main reason for this step.
 7. **Old-site media URLs** (step 5): **Find old URLs**, then **Import missing files**, then under **Rewrite URLs in content** a **Dry run** and **Rewrite URLs**, then **Add to Redirects** for the old file URLs.
 8. **Redirects from WordPress** (step 6): paste each redirect plugin's rules (commands below), **Build rules**, check the list and what was skipped, then **Add to Redirects** (or **Download JSON** and import it on the Redirect Manager page).
 9. Close the [gaps to close by hand](#gaps-to-close-by-hand), then [verify](#verifying-the-move).
@@ -96,7 +96,7 @@ Schema & Social's author and Review schema then name the authors. What stays man
 
 ## Category and page parents
 
-EmDash's importer creates every category at the top level and drops each page's parent, so WordPress URLs with parent categories (`/news/local/a-post/`) or parent pages (`/about/team/`) are lost. **Category and page parents** (step 4) puts them back, from your browser:
+EmDash's importer drops each page's parent, so WordPress URLs with parent pages (`/about/team/`) are lost. Before EmDash 1.7.0 it also created every category at the top level, which lost URLs with parent categories (`/news/local/a-post/`). Since 1.7.0 it keeps each new category's WordPress parent, but a category that already existed keeps its current parent, so importing again doesn't re-nest it. **Set category parents** is for categories imported before 1.7.0 and for ones that already existed; for the rest, the dry run shows **Already set**. **Category and page parents** (step 4) puts the parents back, from your browser:
 
 1. It reads the categories (`<wp:category>` with `<wp:category_parent>`) and pages (`<wp:post_parent>`) from the export.
 2. **Dry run** lists each category that had a parent in WordPress with its parent on the site now: "Set to …", "Change to …", "Already set", or why it can't be set.

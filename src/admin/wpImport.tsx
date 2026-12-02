@@ -785,9 +785,10 @@ function ParentsStep({ wxr, onWxr }: { wxr: WxrInfo | null; onWxr: (info: WxrInf
 			title="4. Category and page parents"
 			description={
 				<>
-					EmDash's importer creates every category at the top level and drops page parents, so WordPress URLs with parent categories
-					(<Code>/news/local/a-post/</Code>) or parent pages (<Code>/about/team/</Code>) are lost. This sets each category's parent the way WordPress had
-					it, with EmDash's own taxonomy API and your account, a dry run first. Running it again changes nothing. EmDash pages have no parent, so page
+					EmDash's importer drops page parents, so WordPress URLs with parent pages (<Code>/about/team/</Code>) are lost. Before EmDash 1.7.0 it also
+					made every category top level (<Code>/news/local/a-post/</Code> lost its parent); since 1.7.0 it keeps the parents of new categories, so the
+					dry run shows most as Already set. This sets each category's parent the way WordPress had it, with EmDash's own taxonomy API and your
+					account, a dry run first. Running it again changes nothing. EmDash pages have no parent, so page
 					parents are listed as a <Code>pageParents</Code> option to paste into <Code>coywolfPlugin()</Code> (see <DocsLink doc="content-urls">Content URLs</DocsLink>).
 					With Child Pages, they can then move into each page's Parent page field (see <DocsLink doc="child-pages">Child Pages</DocsLink>).
 				</>
