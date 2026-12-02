@@ -111,6 +111,61 @@ test("localMediaKey: the storage key of this site's own media file URL only (AI 
 	for (const [url, siteUrl, key] of cases) assert.equal(localMediaKey(url, siteUrl), key, `${url} on ${siteUrl}`);
 });
 
+test("localMediaKey: a file on one of the site's own media bases counts too, and only on exactly those (the WordPress Migration's \"Rewrite to media host\" writes them)", () => {
+	const site = "https://coywolf.com";
+	const bases = ["https://media.coywolf.com", "https://cdn.example.net/files"];
+	const cases = [
+		// <base>/<key>, as the rewrite tool and EmDash's publicUrl write it.
+		["https://media.coywolf.com/01KEY.webp", "01KEY.webp"],
+		["  https://media.coywolf.com/01KEY.webp  ", "01KEY.webp"],
+		["https://MEDIA.coywolf.com/Photo.JPG?w=800#top", "Photo.JPG"],
+		["https://media.coywolf.com/01KEY%20%C3%9C.webp", "01KEY Ü.webp"],
+		["https://media.coywolf.com/s/../01KEY.webp", "01KEY.webp"],
+		["https://cdn.example.net/files/01KEY.webp", "01KEY.webp"],
+		// The file route on the site still counts with bases given.
+		["/_emdash/api/media/file/01KEY.webp", "01KEY.webp"],
+		["https://coywolf.com/_emdash/api/media/file/01KEY.webp", "01KEY.webp"],
+		// A lookalike host.
+		["https://media.coywolf.com.evil.com/01KEY.webp", null],
+		["https://evil-media.coywolf.com/01KEY.webp", null],
+		["https://media.coywolf.co/01KEY.webp", null],
+		["https://media.coywolf.com@evil.com/01KEY.webp", null],
+		["https://user:pw@media.coywolf.com/01KEY.webp", null],
+		["https://evil.com/https://media.coywolf.com/01KEY.webp", null],
+		["https://media.coywolf.com:8443/01KEY.webp", null],
+		["http://media.coywolf.com/01KEY.webp", null],
+		["//media.coywolf.com/01KEY.webp", null],
+		// Another site's media host, or the same file name anywhere else.
+		["https://media.wellbeing.io/01KEY.webp", null],
+		["https://other.com/01KEY.webp", null],
+		["https://coywolf.com/01KEY.webp", null],
+		// A different path prefix: resized and stored sizes, folders, the base itself, another base's path.
+		["https://media.coywolf.com/s/800/01KEY.webp", null],
+		["https://media.coywolf.com/v1/01KEY/800.webp", null],
+		["https://media.coywolf.com/uploads/01KEY.webp", null],
+		["https://media.coywolf.com/", null],
+		["https://media.coywolf.com", null],
+		["https://media.coywolf.com/..", null],
+		["https://media.coywolf.com/" + "x".repeat(256), null],
+		["https://media.coywolf.com/_emdash/api/media/file/01KEY.webp", null],
+		["https://cdn.example.net/01KEY.webp", null],
+		["https://cdn.example.net/filesystem/01KEY.webp", null],
+		["https://cdn.example.net/other/01KEY.webp", null],
+		["https://cdn.example.net/files/a/01KEY.webp", null],
+		["https://cdn.example.net/files/../01KEY.webp", null],
+	];
+	for (const [url, key] of cases) assert.equal(localMediaKey(url, site, bases), key, url);
+	// Without bases, or with ones that aren't plain http(s) bases, a media host URL never counts.
+	assert.equal(localMediaKey("https://media.coywolf.com/01KEY.webp", site), null);
+	assert.equal(localMediaKey("https://media.coywolf.com/01KEY.webp", site, []), null);
+	for (const bad of ["", "media.coywolf.com", "not a url", "ftp://media.coywolf.com", "https://media.coywolf.com/?x=1", "https://user@media.coywolf.com"]) {
+		assert.equal(localMediaKey("https://media.coywolf.com/01KEY.webp", site, [bad]), null, `base ${bad}`);
+	}
+	// A media host URL needs no site URL: the base says whose it is.
+	assert.equal(localMediaKey("https://media.coywolf.com/01KEY.webp", null, bases), "01KEY.webp");
+	assert.equal(localMediaKey("https://coywolf.com/_emdash/api/media/file/01KEY.webp", null, bases), null);
+});
+
 test("a Styled image is found by its storage key, the same key localMediaKey gives", () => {
 	const styled = { _type: "coywolf-image", _key: "s", image: "/_emdash/api/media/file/01KEY.webp", alt: "", caption: "Its caption." };
 	const key = localMediaKey(styled.image, "https://coywolf.com");

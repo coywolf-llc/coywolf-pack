@@ -525,7 +525,7 @@ export async function imageInfo(srcs: Iterable<string | null | undefined>, datab
 		type Row = { id: string; storage_key: string; width: number | null; height: number | null; mime_type: string | null; size: number | null; created_at: string | null; data: string | null };
 		// By storage_key: the file name in a media URL is the bucket key's stem, not the media id
 		// (EmDash names files with their own ULID, and uploads since 1.1 as <stem>.<attempt>.<ext>).
-		// storage_key has no index, so this is one scan of the media table per uncached page.
+		// storage_key is indexed (idx_media_storage_key, EmDash 1.6.0): an index lookup per uncached page.
 		const rows = await batchedAll<Row>(
 			db,
 			db

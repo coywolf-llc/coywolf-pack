@@ -227,6 +227,13 @@ function fakeSite(opts: { features?: Record<string, boolean>; settings?: Record<
 	storage.aiMedia.rows.set("M3", { data: { mediaId: "M3", filename: "three.png", url: "", suggestion: { alt: "Stored alt for three.", caption: "Stored caption for three.", title: "Three" }, status: "suggested", written: [], error: "", updated: "2026-11-01T00:00:00.000Z" }, revision: 0 });
 	/** The storage keys each click looked up for its Styled images (the D1 read, here the library's file names). */
 	const keyLookups: string[][] = [];
+	/** The site's media bases (none unless a test adds one), and how often a click read them. */
+	const mediaBases: string[] = [];
+	const baseReads = { count: 0 };
+	enrich.enrichIo.mediaBases = async () => {
+		baseReads.count++;
+		return [...mediaBases];
+	};
 	enrich.enrichIo.mediaIdsByKey = async (keys: string[]) => {
 		keyLookups.push([...keys]);
 		const out = new Map<string, string>();
@@ -338,6 +345,8 @@ function fakeSite(opts: { features?: Record<string, boolean>; settings?: Record<
 		storage,
 		library,
 		keyLookups,
+		mediaBases,
+		baseReads,
 		item,
 		items,
 		writes,
@@ -1647,6 +1656,51 @@ test("Styled images not matched to the media library, SVGs and dismissed ones ar
 	assert.deepEqual([answer.review!.images.map((i) => i.mediaId), answer.review!.leftAlone], [["M1"], 6]);
 	const patched = valueOf(answer, "content") as unknown[];
 	for (let i = 1; i <= 6; i++) assert.deepEqual([node(patched, i).alt, node(patched, i).caption], ["", ""], String(node(patched, i).image));
+});
+
+test("Styled images on the site's media host (as \"Rewrite to media host\" leaves them) get their text; a lookalike, another site's host and a resized size don't", async () => {
+	reset();
+	const m = model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	// Only file-route paths: the media bases aren't read at all.
+	await site.click(pictures([styled("s0", fileUrl("gone.png"))]));
+	assert.equal(site.baseReads.count, 0);
+	site.keyLookups.length = 0;
+	site.mediaBases.push("https://media.coywolf.com");
+	const content = pictures([
+		styled("s1", "https://media.coywolf.com/four.png"),
+		styled("s2", "https://media.coywolf.com/one.png?v#x"),
+		// A lookalike host, another site's media host, a resized size, and another path on the host.
+		styled("x1", "https://media.coywolf.com.evil.com/one.png"),
+		styled("x2", "https://media.wellbeing.io/one.png"),
+		styled("x3", "https://media.coywolf.com/s/800/one.png"),
+		styled("x4", "https://media.coywolf.com/uploads/one.png"),
+	]).content;
+	const answer = await site.click({ ...pictures([]), content });
+	assert.equal(site.baseReads.count, 1, "read once per round");
+	assert.deepEqual(site.keyLookups, [["four.png", "one.png"]], "only the files on this site's own media host are looked up");
+	assert.equal(answer.toast.message, "Wrote alt text for 2 and captions for 2 of 6 images. Review the changes, then save.");
+	const patched = valueOf(answer, "content") as unknown[];
+	assert.equal(node(patched, 1).alt, "Library alt for the featured image.");
+	assert.match(String(node(patched, 1).caption), /^Model caption \d\.$/);
+	assert.match(String(node(patched, 2).alt), /^Model alt \d\.$/);
+	assert.equal(node(patched, 2).image, "https://media.coywolf.com/one.png?v#x", "the URL stays as it was");
+	for (let i = 3; i <= 6; i++) assert.deepEqual([node(patched, i).alt, node(patched, i).caption], ["", ""], String(node(patched, i).image));
+	assert.deepEqual([answer.review!.images.map((i) => i.mediaId), answer.review!.leftAlone], [["M4", "M1"], 4]);
+	assert.equal(visionCalls(m), 2);
+	assert.ok(m.calls.filter((c) => c.image).every((c) => c.user.endsWith(`Pictures of things.\n${imageContext.CONTEXT_MARKER}`)), "the model sees where each one sits");
+});
+
+test("the media bases can't be read: Styled images on the media host are left alone, and the file-route ones still get their text", async () => {
+	reset();
+	model();
+	const site = fakeSite({ features: IMAGES_ONLY });
+	enrich.enrichIo.mediaBases = async () => {
+		throw new Error("no settings");
+	};
+	const answer = await site.click(pictures([styled("s1", "https://media.coywolf.com/one.png"), styled("s2", fileUrl("two.png"))]));
+	assert.deepEqual(site.keyLookups, [["two.png"]]);
+	assert.deepEqual([answer.review!.images.map((i) => i.mediaId), answer.review!.leftAlone], [["M2"], 1]);
 });
 
 test("a Styled image without an image, or with a URL its page refuses, isn't an image: nothing is looked up or counted", async () => {

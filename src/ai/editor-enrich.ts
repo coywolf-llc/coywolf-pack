@@ -10,7 +10,8 @@
  *   image blocks, Custom Blocks' Styled images and image fields. Text a person
  *   wrote is never replaced. A Styled image stores only its file's URL: its
  *   media library item is found by the storage key in this site's own file
- *   URLs (one D1 read, enrichIo.mediaIdsByKey), and any other is left alone;
+ *   URLs, on the site or on its media host (one D1 read,
+ *   enrichIo.mediaIdsByKey), and any other is left alone;
  * - the meta description (seo.description), only when the draft has none.
  *
  * The draft comes from an admin's browser, not from EmDash: every value is
@@ -32,6 +33,8 @@ import { databaseFor } from "../core/database.js";
 import { batchedAll } from "../core/d1-batch.js";
 import { type FeatureMap, ctxFeatures, isOn } from "../core/features.js";
 import { normalizeStyledImage } from "../customBlocks/styled-image.js";
+import { mediaBases } from "../images/lib.js";
+import { refreshMediaHost } from "../images/settings.js";
 import { afterResponse } from "../shared.js";
 import { type ImageFill, type ImageSlot, LEFT_ALONE_REASON, REVIEW_HINT, imageSlots, jsonBytes, withImageText } from "./editor-images.js";
 import { glossaryFor, isGlossarySite } from "./glossary.js";
@@ -141,7 +144,7 @@ const TITLE_MAX = 500;
 /** EmDash's limit on seo.description (the editor refuses a longer one); the pack's own are 155 characters. */
 const SEO_DESCRIPTION_MAX = 500;
 
-/** Waits between tries for the AI lock, the lock's renewal timer, and the Styled images' media lookup (tests replace them). */
+/** Waits between tries for the AI lock, the lock's renewal timer, and the Styled images' media bases and lookup (tests replace them). */
 export const enrichIo = {
 	wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
 	/** Run `beat` every `ms` until the returned function is called. */
@@ -149,12 +152,20 @@ export const enrichIo = {
 		const timer = setInterval(beat, ms);
 		return () => clearInterval(timer);
 	},
+	/**
+	 * The site's own media bases (its media host, EmDash's storage publicUrl), read afresh as the WordPress Migration's
+	 * "Rewrite to media host" does: a Styled image it rewrote holds <base>/<key>. None when they can't be read.
+	 */
+	mediaBases: async (): Promise<string[]> => {
+		await refreshMediaHost().catch(() => undefined);
+		return mediaBases();
+	},
 	/** Media ids by storage key (one D1 read per 90 keys); keys not in the library are left out, and so is everything without a database. */
 	mediaIdsByKey: async (keys: string[]): Promise<Map<string, string>> => {
 		const out = new Map<string, string>();
 		const db = await databaseFor();
 		if (!db || !keys.length) return out;
-		// D1 allows at most 100 bound parameters per query. storage_key has no index: one scan of the media table.
+		// D1 allows at most 100 bound parameters per query. storage_key is indexed (idx_media_storage_key, EmDash 1.6.0).
 		type Row = { id: unknown; storage_key: unknown };
 		const reads: Array<Promise<Row[]>> = [];
 		for (let i = 0; i < keys.length; i += 90) {
@@ -546,11 +557,13 @@ async function enrichEntry(ctx: PluginContext, options: AiOptions, s: Settings, 
 	const filenames = new Map<string, string>();
 	const imageTask = async () => {
 		if (!slots.length || !ctx.media) return;
-		// Styled images: the media item named by this site's own file URL. Their lookup failing leaves only them alone.
+		// Styled images: the media item named by this site's own file URL (on the site or its media host). Their lookup
+		// failing leaves only them alone.
 		const keyById = new Map<string, string>();
 		const styled = new Map<ImageSlot, string>();
+		const bases = slots.some((slot) => slot.url !== undefined && /^https?:\/\//i.test(slot.url)) ? await enrichIo.mediaBases().catch(() => []) : [];
 		for (const slot of slots) {
-			const storageKey = slot.url === undefined ? null : localMediaKey(slot.url, ctx.site?.url);
+			const storageKey = slot.url === undefined ? null : localMediaKey(slot.url, ctx.site?.url, bases);
 			if (storageKey) styled.set(slot, storageKey);
 		}
 		const keys = [...new Set(styled.values())].slice(0, MAX_IMAGES);
