@@ -1130,7 +1130,7 @@ test("EmDash's routes the pack calls, links to or watches exist, with those meth
 	}
 });
 
-// ── EmDash behavior the pack's docs describe (1.5 and 1.6) ─────
+// ── EmDash behavior the pack's docs describe ─────
 
 /** A class method's source, `async name(…) { … }`, from a bundle. */
 function methodSource(src, name) {
@@ -1140,17 +1140,14 @@ function methodSource(src, name) {
 	return src.slice(at, walk(src, open + 1, true, []) + 1);
 }
 
-test("not-found pages: EmDash 1.6+ keeps a 404 in the route cache for at most 60 seconds where the path has no file extension, 1.5 turns caching off for it (docs/performance.md)", () => {
+test("not-found pages: EmDash keeps a 404 in the route cache for at most 60 seconds where the path has no file extension (docs/performance.md)", () => {
 	const redirect = [...emdashDist.entries()].find(([file]) => file.endsWith(join("middleware", "redirect.mjs")))?.[1];
 	assert.ok(redirect, `EmDash ${emdashVersion} has no astro/middleware/redirect.mjs`);
-	const never = /if \(response\.status === 404\) routeCache\?\.set\(false\);/.test(redirect);
-	// 1.6: only where the path has no file extension. A 404 at /wp-login.php is left to the route, as 1.5 left every
-	// file-like path (it returned before its 404 handling).
+	// Only where the path has no file extension: a 404 at /wp-login.php is left to the route.
 	const capped = /if \(!isFilePath && response\.status === 404 && routeCacheStores\(routeCache\)\) routeCache\?\.set\(\{\s*maxAge: Math\.min\(routeCache\.options\.maxAge \?\? 60, 60\),\s*swr: 0\s*\}\)/.test(redirect);
-	assert.ok(never || capped, `EmDash ${emdashVersion} caches not-found pages differently: update "Not-found pages" in docs/performance.md`);
-	if (!/^1\.5\./.test(emdashVersion)) assert.ok(capped, `EmDash ${emdashVersion} changed its 404 cap (another lifetime, or file paths too): update docs/performance.md`);
-	// Both leave paths with a file extension alone: 1.5 returns before its 404 handling, 1.6 before its 404 log.
-	assert.match(redirect, /if \(ASSET_EXTENSION\.test\(pathname\)\) return next\(\);|if \(isFilePath\) return response;/);
+	assert.ok(capped, `EmDash ${emdashVersion} changed its 404 cap (another lifetime, or file paths too): update "Not-found pages" in docs/performance.md`);
+	// Paths with a file extension are left alone: EmDash returns before its 404 log.
+	assert.match(redirect, /if \(isFilePath\) return response;/);
 });
 
 test("replacing a media file: EmDash 1.6+ runs media:afterUpload with the item's id and type (the pack's image sizes and AI image text listen); the pack's PUT …/replace watch still forces new sizes (src/images/pack.ts)", () => {
@@ -1158,7 +1155,6 @@ test("replacing a media file: EmDash 1.6+ runs media:afterUpload with the item's
 	assert.ok(runtime, `EmDash ${emdashVersion} has no handleMediaReplaceMetadata`);
 	const replace = methodSource(runtime, "handleMediaReplaceMetadata");
 	const fires = /this\.hooks\.hasHooks\("media:afterUpload"\)[\s\S]*?id: item\.id,[\s\S]*?mimeType: item\.mimeType,[\s\S]*?this\.runMediaAfterUploadHook\(mediaItem\)/.test(replace);
-	if (/^1\.5\./.test(emdashVersion)) return assert.doesNotMatch(replace, /media:afterUpload/);
 	assert.ok(fires, `EmDash ${emdashVersion} no longer runs media:afterUpload after a replaced file: update the replace notes in src/images/pack.ts, docs/images.md and docs/ai.md`);
 });
 
@@ -1178,12 +1174,12 @@ test("scheduled run: EmDash leaves its cache purges to the host's scheduled hand
 	// EmDash's runtime takes both purges as callbacks: scheduled publishing's and plugin content actions'.
 	const runtime = [...emdashDist.values()].find((src) => src.includes("async runScheduledTasks("));
 	assert.ok(runtime, `EmDash ${emdashVersion} has no runtime runScheduledTasks`);
-	// runScheduledTasks calls runScheduledTasksWithStats, which does the work (1.5 and 1.6).
+	// runScheduledTasks calls runScheduledTasksWithStats, which does the work.
 	assert.match(methodSource(runtime, "runScheduledTasks"), /this\.runScheduledTasksWithStats\(options\)/, changed);
 	const run = methodSource(runtime, "runScheduledTasksWithStats");
 	assert.match(run, /if \(options\.invalidateContentCache\) this\.pluginContentCacheInvalidator = options\.invalidateContentCache;/, changed);
-	// 1.5.0 hands the whole options object to the publish sweep; 1.6.0 passes onPublished on by name.
-	assert.match(run, /options\.onPublished|runScheduledMaintenanceTick\(options,/, changed);
+	// It passes onPublished on to the publish sweep by name.
+	assert.match(run, /options\.onPublished/, changed);
 	// The sites' worker (@emdash-cms/cloudflare): CI unpacks the matching release (no install: its exact peers would
 	// pin one EmDash and bring Wrangler) and names the folder in EMDASH_CLOUDFLARE_DIR.
 	const dir = process.env.EMDASH_CLOUDFLARE_DIR;
@@ -1192,24 +1188,19 @@ test("scheduled run: EmDash leaves its cache purges to the host's scheduled hand
 	const worker = readFileSync(join(dir, "dist", "worker.mjs"), "utf8");
 	assert.match(worker, /app\.manifest\.cacheProvider\?\.\(\)/, changed);
 	assert.match(functionSource(worker, "invalidateContentTags"), /await provider\.invalidate\(\{ tags \}\);/, changed);
-	if (/^1\.[56]\./.test(emdashVersion)) {
-		assert.match(functionSource(worker, "invalidatePublishedTags"), /await provider\.invalidate\(\{ tags \}\);/, changed);
-		assert.match(worker, /runScheduledTasks\(\{\s*onPublished: invalidatePublishedTags,\s*invalidateContentCache: invalidateContentTags[,\s]/, changed);
-	} else {
-		// 1.7.0 (emdash#5152): createScheduledHandler() purges with the provider unless it's asked to go through the
-		// default entrypoint's RPC method (invalidateViaDefaultEntrypoint, which needs EmDashWorker as the site's default
-		// export). The sites call it without options and export the pack's class, so the provider is still the way.
-		const create = functionSource(worker, "createScheduledHandler");
-		assert.match(create, /const invalidate = options\?\.invalidateViaDefaultEntrypoint \? invalidateDefaultEntrypointTags : invalidateContentTags;/, changed);
-		assert.match(create, /runScheduledTasks\(\{\s*onPublished: \(refs\) => invalidate\(\[\.\.\.new Set\(refs\.flatMap\(\(ref\) => \[ref\.collection, ref\.id\]\)\)\]\),\s*invalidateContentCache: invalidate[,\s]/, changed);
-		// The other way calls an RPC method the pack's class doesn't have: a site must not turn it on under stripTrackingParams.
-		assert.match(functionSource(worker, "invalidateDefaultEntrypointTags"), /await entrypoint\.emdashInvalidateCache\(tags\);/, changed);
-		// The handler object the sites spread (its scheduled is replaced by their own createScheduledHandler()) is made without options too.
-		assert.match(worker, /const scheduledHandler = createScheduledHandler\(\);/, changed);
-		assert.match(worker, /var worker_default = \{[^}]*\bscheduled: scheduledHandler\s*\};/, changed);
-	}
-	// 1.6.0: each run also waits up to 70 s for entries due within that window; the purges still run inside it.
-	if (!/^1\.5\./.test(emdashVersion)) assert.match(worker, /publishUpcomingWithinMs: PUBLISH_UPCOMING_WITHIN_MS/, changed);
+	// Since 1.7.0 (emdash#5152), createScheduledHandler() purges with the provider unless it's asked to go through the
+	// default entrypoint's RPC method (invalidateViaDefaultEntrypoint, which needs EmDashWorker as the site's default
+	// export). The sites call it without options and export the pack's class, so the provider is still the way.
+	const create = functionSource(worker, "createScheduledHandler");
+	assert.match(create, /const invalidate = options\?\.invalidateViaDefaultEntrypoint \? invalidateDefaultEntrypointTags : invalidateContentTags;/, changed);
+	assert.match(create, /runScheduledTasks\(\{\s*onPublished: \(refs\) => invalidate\(\[\.\.\.new Set\(refs\.flatMap\(\(ref\) => \[ref\.collection, ref\.id\]\)\)\]\),\s*invalidateContentCache: invalidate[,\s]/, changed);
+	// The other way calls an RPC method the pack's class doesn't have: a site must not turn it on under stripTrackingParams.
+	assert.match(functionSource(worker, "invalidateDefaultEntrypointTags"), /await entrypoint\.emdashInvalidateCache\(tags\);/, changed);
+	// The handler object the sites spread (its scheduled is replaced by their own createScheduledHandler()) is made without options too.
+	assert.match(worker, /const scheduledHandler = createScheduledHandler\(\);/, changed);
+	assert.match(worker, /var worker_default = \{[^}]*\bscheduled: scheduledHandler\s*\};/, changed);
+	// Each run also waits up to 70 s for entries due within that window; the purges still run inside it.
+	assert.match(worker, /publishUpcomingWithinMs: PUBLISH_UPCOMING_WITHIN_MS/, changed);
 });
 
 test("the sites' Worker handler: @emdash-cms/cloudflare's default export has only event handlers stripTrackingParams passes on (src/worker.ts)", (t) => {

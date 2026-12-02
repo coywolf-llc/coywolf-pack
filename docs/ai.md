@@ -44,7 +44,7 @@ Apart from glossary.io definitions, they're all off by default, under the **AI E
 
 ## AI Enrich button
 
-Since 0.52.0, the **AI suggestions** section of a saved entry's sidebar has an **AI Enrich** button (admins only), so an entry gets its glossary.io links, image text and meta description before it goes live, and you see them first. It needs EmDash 1.6 or later, which gives the pack's sections the editor's unsaved values, and nothing to set up. It shows while AI Enrichment is on, the entry's collection is one AI Enrichment works on, and **glossary.io links** (with **Entities for schema**) or **Image text** is on. The line under it says what a click adds and which AI provider gets the entry's text and images. Without an API key, a click says so.
+Since 0.52.0, the **AI suggestions** section of a saved entry's sidebar has an **AI Enrich** button (admins only), so an entry gets its glossary.io links, image text and meta description before it goes live, and you see them first. It needs nothing to set up: EmDash gives the pack's sections the editor's unsaved values (since 1.6). It shows while AI Enrichment is on, the entry's collection is one AI Enrichment works on, and **glossary.io links** (with **Entities for schema**) or **Image text** is on. The line under it says what a click adds and which AI provider gets the entry's text and images. Without an API key, a click says so.
 
 **What a click does.** It reads what's in the editor now, saved or not, and works on that. Drafts that were never published work too (the section shows on saved entries only):
 

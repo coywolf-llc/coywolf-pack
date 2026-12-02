@@ -5,7 +5,7 @@
 // EmDash's migrations. A request over its address's limit must reach EmDash's route once, as a request for
 // `<16 hex>@held.invalid`, so everything the sender can see is what EmDash does for an address without an
 // account: the status (503 when the site has no email provider), the headers, the body, the count against
-// EmDash's IP limit, and EmDash's own pause (none once the IP is over that limit).
+// EmDash's IP limit, and no pause (EmDash answers before it looks the address up, and the pack adds none).
 //
 // These fail if Astro stops handing the route the context's request, or EmDash's route changes what it
 // reads: see docs/internals.md ("Sign-in email limits").
@@ -89,14 +89,12 @@ after(async () => {
 
 let lastIp = 0;
 
-/** EmDash's route source, as shipped. */
-const ROUTE_SOURCE = readFileSync(join(emdashDir, "src/astro/routes/api/auth/magic-link/send.ts"), "utf8");
 /**
- * EmDash 1.7.0 (#5106) answers before it looks the address up: the lookup and the email run after the response,
- * and its 100 to 250 ms pause for an unknown address is gone (where the host can run work after the response, as
- * Workers can). 1.6.0 does both before it answers.
+ * EmDash's route source, as shipped. Since 1.7.0 (#5106) the route answers before it looks the address up: the
+ * lookup and the email run after the response, and its 100 to 250 ms pause for an unknown address is skipped
+ * (where the host can run work after the response, as Workers can).
  */
-const ANSWERS_FIRST = ROUTE_SOURCE.includes("canRunAfterResponse()");
+const ROUTE_SOURCE = readFileSync(join(emdashDir, "src/astro/routes/api/auth/magic-link/send.ts"), "utf8");
 
 /** Waits for the work the route left for after the response (waitUntil), until none is left. */
 async function afterResponse() {
@@ -143,7 +141,7 @@ async function site(chain, { available = true } = {}) {
 				headers: { "content-type": "application/json", "content-length": String(text.length), "cf-connecting-ip": from, origin: "https://example.com" },
 			});
 			Object.defineProperty(request, "cf", { value: { colo: "TEST" } });
-			// The pauses anyone takes while the request is answered (EmDash's is 100 to 250 ms for an unknown address).
+			// The pauses anyone takes before the answer (EmDash's 100 to 250 ms for an unknown address, where it can't answer first).
 			const realSetTimeout = globalThis.setTimeout;
 			const timers = [];
 			globalThis.setTimeout = (fn, ms, ...rest) => (ms >= 50 && timers.push(Math.round(ms)), realSetTimeout(fn, ms, ...rest));
@@ -195,14 +193,14 @@ for (const [name, chain] of Object.entries(CHAINS)) {
 	});
 }
 
-test("a user's held request and a request for an address without an account get the same from EmDash: status, headers, body, its IP count and its pause", async () => {
+test("a user's held request and a request for an address without an account get the same from EmDash: status, headers, body, its IP count and no pause", async () => {
 	const user = "held-same@example.com";
 	await createUser(user);
 	const { log, send } = await site(CHAINS["the pack last, after EmDash's middleware"]);
 	for (let i = 0; i < EMAIL_LIMIT.max; i++) await send(user);
 	assert.equal(log.sent.length, EMAIL_LIMIT.max);
 
-	// From an IP address EmDash hasn't limited: EmDash counts the request and pauses, for both.
+	// From an IP address EmDash hasn't limited: EmDash counts the request, for both, and answers both before it looks the address up.
 	const held = await send(user, "203.0.113.1");
 	const stranger = await send("nobody@example.com", "203.0.113.2");
 	assert.match(log.route.at(-2).email, HELD_EMAIL);
@@ -212,15 +210,8 @@ test("a user's held request and a request for an address without an account get 
 	assert.equal(await ipCount("203.0.113.1"), 1, "EmDash counted the held request against its IP limit");
 	assert.equal(await ipCount("203.0.113.2"), 1);
 	assert.deepEqual(held.timers.length, stranger.timers.length, "the same pauses for both");
-	for (const [who, answer] of [["held", held], ["stranger", stranger]]) {
-		if (ANSWERS_FIRST) {
-			// 1.7.0: EmDash answers before it looks the address up, so nobody is paused; the pack adds no pause either.
-			assert.deepEqual(answer.timers, [], `${who}: no pause before the answer`);
-			continue;
-		}
-		assert.equal(answer.timers.length, 1, `${who}: one pause, EmDash's own`);
-		assert.ok(answer.timers[0] >= 100 && answer.timers[0] <= 250, `${who}: ${answer.timers[0]} ms`);
-	}
+	// Nobody is paused: EmDash answers before it looks the address up, and the pack adds no pause either.
+	for (const [who, answer] of [["held", held], ["stranger", stranger]]) assert.deepEqual(answer.timers, [], `${who}: no pause before the answer`);
 
 	// From an IP address over EmDash's limit (3 per 5 minutes): EmDash answers at once, and so does a held request.
 	for (let i = 0; i < 3; i++) await send(`nobody${i}@example.com`, "203.0.113.3");
@@ -264,17 +255,15 @@ test("EmDash's schema accepts the held address, and its route still reads what t
 		assert.match(email, HELD_EMAIL);
 		assert.equal(magicLinkSendBody.safeParse({ email }).success, true, email);
 	}
-	// The route takes the request from its context and the address from the body, counts by IP before it looks at email, and pauses only for an unknown address.
+	// The route takes the request from its context and the address from the body, and counts by IP before it looks at email.
 	const route = ROUTE_SOURCE;
 	assert.match(route, /POST: APIRoute = async \(\{ request, locals \}\)/);
 	assert.ok(route.indexOf("checkRateLimit(") < route.indexOf("email?.isAvailable()"), "EmDash's IP limit comes before its email check");
 	assert.ok(route.indexOf("email?.isAvailable()") < route.indexOf("sendMagicLink("));
-	// 1.7.0: the lookup and the email come after the answer where the host allows it, and only then is the pause for an
+	// The lookup and the email come after the answer where the host allows it, and only then is the pause for an
 	// unknown address dropped; the email check (503 with no provider) still comes before the answer.
-	if (ANSWERS_FIRST) {
-		assert.match(route, /const deferred = await canRunAfterResponse\(\);/);
-		assert.match(route, /delayWhenUnsent: !deferred,/);
-		assert.match(route, /if \(deferred\) \{\s*after\(async \(\) => \{[\s\S]*?await sendMagicLink\(config, adapter, email\);[\s\S]*?\}\);\s*\} else \{\s*await sendMagicLink\(config, adapter, email\);/);
-		assert.ok(route.indexOf("email?.isAvailable()") < route.indexOf("canRunAfterResponse()"));
-	}
+	assert.match(route, /const deferred = await canRunAfterResponse\(\);/);
+	assert.match(route, /delayWhenUnsent: !deferred,/);
+	assert.match(route, /if \(deferred\) \{\s*after\(async \(\) => \{[\s\S]*?await sendMagicLink\(config, adapter, email\);[\s\S]*?\}\);\s*\} else \{\s*await sendMagicLink\(config, adapter, email\);/);
+	assert.ok(route.indexOf("email?.isAvailable()") < route.indexOf("canRunAfterResponse()"));
 });
