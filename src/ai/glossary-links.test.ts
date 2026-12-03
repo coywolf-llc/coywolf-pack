@@ -217,22 +217,101 @@ test("mentions: whole words, not inside longer names, abbreviations after anothe
 	assert.deepEqual(linksOf(seo.content), [["SEO", "https://glossary.io/seo/"]]);
 });
 
-test("headings, blockquotes and code aren't linked; a sentence start or a quote is only a fallback", () => {
+test("headings, blockquotes and code aren't linked; a quote, or a one-word name at a sentence start with no proof, is only a fallback", () => {
 	const body = [
 		block(["Signal"], { style: "h2" }),
 		block(["Signal is private."], { style: "blockquote" }),
 		block([{ t: "Signal", marks: ["code"] }, " in code."]),
 		block(["Signal is free. I use Signal daily."]),
 	];
+	// Since 0.57.0: "I use Signal daily" shows Signal is the name, so the first mention is linked.
 	const r = plan(body, [ent("Q11", "Signal")]);
 	assert.deepEqual(linksOf(r.content), [["Signal", "https://glossary.io/signal/"]]);
-	assert.match(r.changes[0].context, /I use \[\[Signal\]\] daily/);
+	assert.match(r.changes[0].context, /^\[\[Signal\]\] is free/);
+	assert.equal(r.changes[0].why, "name");
 
 	const only = plan([block(["Signal is free."])], [ent("Q11", "Signal")]);
 	assert.equal(only.changes[0].why, "name (fallback)");
 
 	const quoted = plan([block(["The post “Why Google wins” says Google is big."])], [ent("Q95", "Google")]);
 	assert.match(quoted.changes[0].context, /says \[\[Google\]\] is big/);
+});
+
+test("a one-word name at a sentence start stays a fallback without proof: another name, a longer name, a quote, a heading, a blockquote, code, a link or a plural", () => {
+	const signal = ent("Q11", "Signal");
+	const signalTerms = { Q11: { slug: "signal", names: ["Signal", "Signal Messenger"] } };
+	// Another name of the same entity isn't proof that this word is the name.
+	const other = links.planGlossaryLinks([block(["Signal is weak here. Later, Signal Messenger won."])], [signal], (q) => signalTerms[q as "Q11"] ?? null, OPTS);
+	assert.match(other.changes[0].context, /Later, \[\[Signal Messenger\]\] won/);
+	assert.equal(other.changes[0].why, "alias");
+
+	// Part of a longer name isn't proof.
+	const metaTerms = { Q380: { slug: "meta", names: ["Meta"] } };
+	const meta = links.planGlossaryLinks([block(["Meta descriptions matter. Meta Platforms agreed."])], [ent("Q380", "Meta")], (q) => metaTerms[q as "Q380"] ?? null, OPTS);
+	assert.equal(meta.changes[0].why, "name (fallback)");
+	assert.match(meta.changes[0].context, /^\[\[Meta\]\] descriptions/);
+
+	// A quote isn't proof: the first mention is still only the fallback.
+	const quoted = plan([block(["Signal is free. He said “I use Signal daily.”"])], [signal]);
+	assert.match(quoted.changes[0].context, /^\[\[Signal\]\] is free/);
+	assert.equal(quoted.changes[0].why, "name (fallback)");
+
+	// A heading, a blockquote, code or an existing link with the name isn't proof: the later sentence start is the pick, as a fallback.
+	for (const [proof, why] of [
+		[block(["I use Signal daily"], { style: "h2" }), "a heading"],
+		[block(["I use Signal daily."], { style: "blockquote" }), "a blockquote"],
+		[block(["I use ", { t: "Signal", marks: ["code"] }, " daily."]), "code"],
+		[block(["I use ", { t: "Signal", href: "https://example.com/signal-review-2024-in-depth-notes" }, " daily."]), "a link"],
+	] as const) {
+		const r = plan([proof, block(["Hello. Signal is free."])], [signal]);
+		assert.equal(r.changes.length, 1, why);
+		assert.equal(r.changes[0].why, "name (fallback)", why);
+		assert.match(r.changes[0].context, /Hello\. \[\[Signal\]\] is free/, why);
+	}
+
+	// A plural isn't proof: the later mention (the plural) is linked, as before 0.57.0, not the sentence start.
+	const shopify = plan([block(["Shopify is big. Many Shopifys exist."])], [ent("Q5", "Shopify")]);
+	assert.match(shopify.changes[0].context, /Many \[\[Shopifys\]\] exist/);
+});
+
+test("a one-word name at a sentence start is linked first when the entry proves it's the name, and so is a concept", () => {
+	// The Mastodon 5.0 article's shape: the sentence start comes first, the proof later.
+	const mastodonTerms = { Q27986619: { slug: "mastodon", names: ["Mastodon"] } };
+	const mastodon = links.planGlossaryLinks(
+		[block(["Mastodon launched a major new version (5.0) with a redesigned web interface."]), block(["As someone who has used Mastodon as my primary social network, I like it."])],
+		[ent("Q27986619", "Mastodon")],
+		(q) => mastodonTerms[q as "Q27986619"] ?? null,
+		OPTS,
+	);
+	assert.match(mastodon.changes[0].context, /^\[\[Mastodon\]\] launched/);
+	assert.equal(mastodon.changes[0].why, "name");
+
+	// After a colon, a dash or an opening parenthesis.
+	const facebookTerms = { Q355: { slug: "facebook", names: ["Facebook"] } };
+	const facebook = links.planGlossaryLinks([block(["I deleted my Meta accounts (Facebook and Instagram) last year. I don't miss Facebook at all."])], [ent("Q355", "Facebook")], (q) => facebookTerms[q as "Q355"] ?? null, OPTS);
+	assert.match(facebook.changes[0].context, /\(\[\[Facebook\]\] and Instagram\)/);
+	for (const lead of ["The answer: ", "The answer — "]) {
+		const r = plan([block([`${lead}Google won. Later Google said more.`])], [ent("Q95", "Google")]);
+		assert.match(r.changes[0].context, /\[\[Google\]\] won/, lead);
+		assert.equal(r.changes[0].why, "name", lead);
+	}
+
+	// The possessive comes with the first mention.
+	const possessive = plan([block(["Google's search is fine. Later Google said more."])], [ent("Q95", "Google")]);
+	assert.deepEqual(linksOf(possessive.content), [["Google's", "https://glossary.io/google/"]]);
+	assert.equal(possessive.changes[0].anchor, "Google's");
+
+	// A concept's name reads the same in any case: never held back at a sentence start.
+	const emailTerms = { Q9158: { slug: "email", names: ["email"] } };
+	const email = links.planGlossaryLinks([block(["Email was created decades ago. Today email is everywhere."])], [ent("Q9158", "email")], (q) => emailTerms[q as "Q9158"] ?? null, OPTS);
+	assert.deepEqual(linksOf(email.content), [["Email", "https://glossary.io/email/"]]);
+	assert.equal(email.changes[0].why, "name");
+
+	// An alias proves itself: X, named "Twitter" on glossary.io.
+	const xTerms = { Q918: { slug: "x", names: ["X", "Twitter"] } };
+	const x = links.planGlossaryLinks([block(["Twitter launched Fleets. People on Twitter didn't care."])], [ent("Q918", "X")], (q) => xTerms[q as "Q918"] ?? null, OPTS);
+	assert.match(x.changes[0].context, /^\[\[Twitter\]\] launched/);
+	assert.equal(x.changes[0].why, "alias");
 });
 
 test("one link per entity, excluded QIDs, and entities without a glossary term", () => {
@@ -558,6 +637,15 @@ test("planEntryLinks (AI Enrich's plan) makes what linkEntry publishes, and only
 	assert.deepEqual([...again.handled].sort(), ["Q1", "Q911595", "Q95"]);
 	const only = linker.planEntryLinks({ content: before }, ["content"], entities, (qid) => index[qid] ?? null, config, [], { only: true });
 	assert.deepEqual(only.patch, {});
+});
+
+test("planEntryLinks (what AI Enrich proposes) links the same first mention as the rules: a proven sentence start", () => {
+	const config = linker.linkConfig({}, "https://coywolf.com");
+	const body = [block(["Signal is free. I use Signal daily."]), block(["Signal is private."])];
+	const p = linker.planEntryLinks({ content: body }, ["content"], [ent("Q11", "Signal")], lookup, config, []);
+	assert.deepEqual(p.terms.map((c) => [c.action, c.anchor, c.why]), [["add", "Signal", "name"]]);
+	assert.match(p.terms[0].context, /^\[\[Signal\]\] is free/);
+	assert.deepEqual(linksOf(p.patch.content as unknown[]), [["Signal", "https://glossary.io/signal/"]]);
 });
 
 test("settlePlanned: applied (a planned link there, or none planned) counts the plan as handled; otherwise only planned goes", () => {

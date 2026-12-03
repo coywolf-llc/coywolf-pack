@@ -18,9 +18,15 @@
  *    whole words, not in headings, blockquotes, code or other links, and not
  *    part of a longer name (Google in "Google Search Console", SMTP in
  *    "Gravity SMTP") or an abbreviation after an expansion ("(NLP)"). A
- *    mention at the start of a sentence or inside quotation marks is used only
- *    when there's no other. A possessive right after the mention is linked
- *    with it ("Google's", "Threads’"); a switched link keeps its text.
+ *    mention inside quotation marks is used only when there's no other. So is
+ *    a one-word name at the start of a sentence ("Signal is free"), where the
+ *    capital can't show it's the name, unless the entry also has that name
+ *    capitalized in the middle of a sentence in a paragraph or list item ("I
+ *    use Signal daily"; since 0.57.0): then the first mention is linked.
+ *    Lowercase names ("email"), abbreviations and names of several words are
+ *    linked at a sentence start like anywhere else. A possessive right after
+ *    the mention is linked with it ("Google's", "Threads’"); a switched link
+ *    keeps its text.
  * An entity named by an affiliate link gets no glossary link in that entry.
  *
  * linkPossessives (since 0.51.0) moves the possessive after any glossary.io
@@ -146,8 +152,15 @@ export interface Occurrence {
 	text: string;
 	/** Why it can't be linked, or null. */
 	reject: string | null;
-	/** Usable only when the entity has no better mention. */
+	/** Usable only when the entity has no better mention: inside quotation marks, or `unproven` with no proof elsewhere. */
 	fallback: boolean;
+	/**
+	 * A one-word proper noun at the start of a sentence, where the capital doesn't show it's the name ("Signal is
+	 * free"): a fallback unless the entry has the same name capitalized mid-sentence (planGlossaryLinks decides).
+	 */
+	unproven: boolean;
+	/** The name that matched, normalized, without a plural ending. */
+	surface: string;
 	/** Matched with a plural ending ("Threads" for Thread): an exact name at the same place wins. */
 	plural: boolean;
 }
@@ -658,8 +671,9 @@ export function findOccurrences(tb: TextBlock, entityIndex: number, names: strin
 			else if (joinsAfter(after) || joinsBefore(before)) reject = "part-of-name";
 			else if (isAcronym(name) && /\(\s*$/.test(before)) reject = "abbreviation"; // "neuro-linguistic programming (NLP)"
 			const sentenceStart = SENTENCE_BREAK.test(before);
-			const fallback = insideQuotes(before) || (!/[\s\u00a0\u2010\u2011-]/.test(found) && sentenceStart && !isAcronym(name));
-			out.push({ entity: entityIndex, block: tb.index, child, start, end, text: found, reject, fallback, plural: found.length > m[1].length });
+			// A concept's name reads the same in any case ("Email was…"), so a sentence start is as good as any mention.
+			const unproven = !concept && !/[\s\u00a0\u2010\u2011-]/.test(found) && sentenceStart && !isAcronym(name);
+			out.push({ entity: entityIndex, block: tb.index, child, start, end, text: found, reject, fallback: insideQuotes(before), unproven, surface: normalizeName(m[1]), plural: found.length > m[1].length });
 		}
 	}
 	return out;
@@ -801,7 +815,10 @@ export function planGlossaryLinks(content: unknown, entities: LinkEntity[], look
 			.sort((x, y) => x.block - y.block || x.start - y.start || y.end - x.end);
 		if (!mine.length) return skip("no-mention");
 		const free = (o: Occurrence) => !taken.some((t) => t.block === o.block && t.start < o.end && o.start < t.end);
-		const pick = mine.find((o) => !o.fallback && free(o)) ?? mine.find(free) ?? null;
+		// Names this entry shows as names: capitalized in the middle of a sentence, outside quotation marks.
+		const proven = new Set(mine.filter((o) => !o.unproven && !o.fallback && !o.plural).map((o) => o.surface));
+		const weak = (o: Occurrence) => o.fallback || (o.unproven && !proven.has(o.surface));
+		const pick = mine.find((o) => !weak(o) && free(o)) ?? mine.find(free) ?? null;
 		if (!pick) return skip("taken", mine.map((o) => o.text).join(", "));
 		const tb = byIndex.get(pick.block)!;
 		const childStart = tb.offsets[pick.child];
@@ -810,7 +827,7 @@ export function planGlossaryLinks(content: unknown, entities: LinkEntity[], look
 		const end = pick.end + possessive.text.length;
 		push(pick.block, { kind: "add", child: pick.child, start: pick.start - childStart, end: (possessive.inSpan ? end : pick.end) - childStart, href, possessive: possessive.inSpan ? 0 : possessive.text.length });
 		taken.push({ block: pick.block, start: pick.start, end });
-		const why = `${normalizeName(pick.text) === normalizeName(entity.name) ? "name" : "alias"}${pick.fallback ? " (fallback)" : ""}`;
+		const why = `${normalizeName(pick.text) === normalizeName(entity.name) ? "name" : "alias"}${weak(pick) ? " (fallback)" : ""}`;
 		plan.changes.push({ action: "add", qid: entity.qid, entity: entity.name, slug: target.slug, href, anchor: pick.text + possessive.text, block: tb.key, why, context: context(tb.text, pick.start, end) });
 	});
 
