@@ -71,6 +71,8 @@ const glossaryLinksInput = z.object({
 	exclude: z.record(z.string().max(300), z.array(z.string().regex(/^Q[1-9][0-9]{0,11}$/)).max(100)).optional(),
 	/** "possessive": only move possessives inside the entries' glossary.io links (no links made or switched, nothing remembered, no retry). */
 	only: z.enum(["possessive"]).optional(),
+	/** Per entry key, the QIDs whose one glossary.io link moves to an earlier first mention (since 0.57.0): only with `keys`, one list for each. */
+	move: z.record(z.string().max(300), z.array(z.string().regex(/^Q[1-9][0-9]{0,11}$/)).min(1).max(100)).optional(),
 	/** Remove links to deleted terms: its status, or a person's decision on the slugs the page showed (src/ai/glossary-gone.ts decideGone). */
 	gone: z.enum(["status", "approve", "dismiss"]).optional(),
 	slugs: z.array(z.string().regex(/^[a-z0-9][a-z0-9-]{0,99}$/)).min(1).max(5000).optional(),
@@ -331,6 +333,9 @@ export function aiRoutes(options: AiOptions) {
 		 * with the part off); `exclude` lists QIDs never to link, per entry key.
 		 * `only: "possessive"` fixes the possessives after existing glossary.io
 		 * links and nothing else (no links made or switched; `exclude` is ignored).
+		 * `move` (since 0.57.0, with `keys` only, not with `only`, `exclude` or
+		 * `gone`) moves each listed term's one link to an earlier first mention,
+		 * and nothing else.
 		 * `gone` is Remove links to deleted terms instead: "status", or "approve" /
 		 * "dismiss" with the `slugs` the AI Enrichment page showed.
 		 */
@@ -341,6 +346,13 @@ export function aiRoutes(options: AiOptions) {
 			handler: async (raw) => {
 				const ctx = asCtx(raw);
 				const input = parseInput(glossaryLinksInput, (raw as { input: unknown }).input);
+				if (input.move) {
+					if (input.only || input.exclude || input.gone) throw PluginRouteError.badRequest("move can't be combined with only, exclude or gone.");
+					const move = input.move;
+					if (!input.keys || input.keys.some((k) => !Object.hasOwn(move, k)) || Object.keys(move).some((k) => !input.keys!.includes(k))) {
+						throw PluginRouteError.badRequest("move needs keys, and a list of QIDs for each of them and no other entry.");
+					}
+				}
 				const features = await ctxFeatures(ctx);
 				if (input.gone === "status") return { gone: goneSummary(await readGoneState(ctx)) };
 				if (input.gone) {
@@ -381,8 +393,8 @@ export function aiRoutes(options: AiOptions) {
 						}
 						try {
 							const record = await records.get(key);
-							if (input.only) {
-								// Possessives only: no links are planned, and nothing about the entry's text or links is remembered.
+							if (input.only || input.move) {
+								// Possessives only, or a move: no new links are planned, and nothing about the entry's text or links is remembered.
 								// An analysis made before 0.51.0 gets its text hash first (a dry run only checks that it would): without one, and
 								// with other settings than the analysis had, this edit's publish would queue a paid re-analysis of the same text.
 								const unsafe = await textHashBeforeEdit(ctx, s, features, key, record, Boolean(input.dryRun));
@@ -390,7 +402,8 @@ export function aiRoutes(options: AiOptions) {
 									out.push({ key, slug: null, status: "skipped", changes: [], reason: unsafe });
 									continue;
 								}
-								out.push(await linkEntry(ctx, options, collection, id, { dryRun: input.dryRun, record: record ?? undefined, only: input.only }));
+								const mode = input.move ? { move: input.move[key] } : { only: input.only };
+								out.push(await linkEntry(ctx, options, collection, id, { dryRun: input.dryRun, record: record ?? undefined, ...mode }));
 								continue;
 							}
 							const item = record?.status === "ok" ? await ctx.content?.get(collection, id) : null;
@@ -400,8 +413,8 @@ export function aiRoutes(options: AiOptions) {
 							out.push(await linkEntry(ctx, options, collection, id, { dryRun: input.dryRun, exclude: input.exclude?.[key], record: record ?? undefined, textHash: t?.textHash, ...(queued ? { forgetNew: true as const } : {}) }));
 						} catch (error) {
 							out.push({ key, slug: null, status: "error", changes: [], reason: String(error).slice(0, 300) });
-							// Tried again by the scheduled run (an unpublished edit of its own is finished then). Never after a possessives-only run: a retry would link.
-							if (!input.dryRun && !input.only) {
+							// Tried again by the scheduled run (an unpublished edit of its own is finished then). Never after a possessives-only run or a move: a retry would link.
+							if (!input.dryRun && !input.only && !input.move) {
 								const memos = linkMemos(ctx);
 								const memo = await memos.get(key).catch(() => null);
 								await memos.put(key, withRetry(memo ?? { collection, entryId: id, linked: [], updated: new Date().toISOString() }, "error")).catch(() => undefined);

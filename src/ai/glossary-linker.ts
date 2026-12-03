@@ -27,7 +27,8 @@
  *   and the next run publishes that draft instead of leaving it pending
  *   forever. It's recognized by its draft id, or by its version together with
  *   its text (unchanged) and links (all of the edit's, or for a removal none
- *   of the removed ones); never by version alone.
+ *   of the removed ones, or for a move each moved link exactly where the move
+ *   put it and every other link where it was); never by version alone.
  *
  * keepDates (coywolfPlugin({ ai: { glossaryLinks: { keepDates: true } } }),
  * since 0.50.0): right after this part publishes its own edit, the entry's
@@ -47,6 +48,13 @@
  * whose only changes are fixes like that ends "linked" too. A possessives-only
  * run (LinkOptions.only) makes only those fixes: it never links or switches,
  * remembers nothing as linked, and schedules no retry.
+ *
+ * Moves (since 0.57.0): a run with LinkOptions.move takes the one glossary.io
+ * link of each listed term out and links the term again by the rules, with
+ * every other term excluded (planEntryMoves): a link moves only to an earlier
+ * mention, and nothing is linked or switched. Its memo writes are a
+ * possessives-only run's: only its edit's marker (pendingMove), so what's
+ * remembered as linked, the text hash and any retry stay as they are.
  *
  * "Link existing entries" (POST ai/glossary-links) runs the same code on
  * entries analyzed before the part was turned on, with a dry run.
@@ -69,6 +77,7 @@ import {
 	type GlossaryTarget,
 	type LinkChange,
 	type LinkEntity,
+	type LinkPlace,
 	type PossessiveChange,
 	type PossessiveFix,
 	type TermLinkChange,
@@ -76,6 +85,7 @@ import {
 	glossarySlug,
 	glossarySlugsIn,
 	linkHrefsIn,
+	linkPlaces,
 	linkPossessives,
 	linkedGlossarySlugs,
 	planGlossaryLinks,
@@ -117,14 +127,44 @@ export interface UnlinkChange {
 	removed: number;
 }
 
+/** A glossary.io link a move put at an earlier mention (since 0.57.0): where it is now, as for an added link, and where it was. */
+export interface MoveChange {
+	action: "move";
+	qid: string;
+	entity: string;
+	slug: string;
+	href: string;
+	/** The link's text at its new place, with the possessive after it ("Google's"). */
+	anchor: string;
+	block: string;
+	/** As for an added link: "name" or "alias", and "(fallback)" when it's one. */
+	why: string;
+	context: string;
+	oldAnchor: string;
+	oldBlock: string;
+	oldContext: string;
+}
+
+/** Where a move put a term's link: the term's slug, the field, and its place there (LinkPlace). */
+export interface MovedPlace {
+	slug: string;
+	field: string;
+	index: number;
+	part: number;
+	start: number;
+	end: number;
+}
+
 export interface LinkOutcome {
 	key: string;
 	slug: string | null;
 	status: LinkStatus;
-	changes: Array<LinkChange | UnlinkChange>;
+	changes: Array<LinkChange | MoveChange | UnlinkChange>;
 	reason?: string;
 	/** keepDates: whether the entry's updated date was put back after this edit's publish (only when keepDates is on and something was published). */
 	dateKept?: boolean;
+	/** A move: the listed QIDs whose link stays where it is, and why. */
+	left?: Array<{ qid: string; why: string }>;
 }
 
 /** What glossary links remember about one entry (storage collection aiLinks, id "<collection>:<id>"). */
@@ -144,6 +184,11 @@ export interface LinkMemo {
 	pendingSlugs?: string[];
 	/** That edit's possessives moved inside glossary.io links (how many), so its draft can be recognized too. */
 	pendingPossessive?: number;
+	/**
+	 * A move in progress (since 0.57.0): where it put each link. Its draft has the live text and the same glossary
+	 * links, so only these places tell it from an editor's draft.
+	 */
+	pendingMove?: MovedPlace[];
 	/**
 	 * Nothing was remembered about this entry when this memo was made, by a possessives-only run's edit or by a
 	 * removal's queue, and no text has been recorded with it since: until an analysis or a normal run records the
@@ -202,16 +247,26 @@ export interface LinkOptions {
 	 * its first analysis, and a first analysis links.
 	 */
 	only?: "possessive";
+	/**
+	 * QIDs whose one glossary.io link moves to the mention the rules link first now (since 0.57.0), when that's
+	 * earlier: planEntryMoves. Nothing else is linked, switched or fixed; `exclude` and `textHash` are ignored, and
+	 * the memo is written as by a possessives-only run (only the edit's marker: no linked terms, text hash or retry).
+	 * An entry that has to wait is moved by running it again. Not with `only`.
+	 */
+	move?: string[];
 }
 
-/** For the logs: how many of an outcome's changes are links to terms (`links`: made, switched or removed) and, when there are any, how many are possessives moved inside a link (`possessives`). */
-export function changeCounts(changes: ReadonlyArray<LinkChange | UnlinkChange>): { links: number; possessives?: number } {
+/** For the logs: how many of an outcome's changes are links to terms (`links`: made, switched, moved or removed) and, when there are any, how many are possessives moved inside a link (`possessives`). */
+export function changeCounts(changes: ReadonlyArray<LinkChange | MoveChange | UnlinkChange>): { links: number; possessives?: number } {
 	const possessives = changes.filter((c) => "action" in c && c.action === "possessive").length;
 	return { links: changes.length - possessives, ...(possessives ? { possessives } : {}) };
 }
 
 /** The possessive fix linkEntry runs (tests replace it). */
 export const possessivesIo = { fix: (content: unknown) => linkPossessives(content) };
+
+/** The move linkEntry plans (tests replace it, to check that what it would write is checked first). */
+export const movesIo = { plan: (...args: Parameters<typeof planEntryMoves>) => planEntryMoves(...args) };
 
 /** Saved this recently: someone may still be editing. */
 export const BUSY_MS = 2 * 60_000;
@@ -392,7 +447,7 @@ export function afterError(memo: LinkMemo, now = Date.now()): LinkMemo {
  * entry's next analysis link (shouldLink). Only recording the text, a person's run (forgetNew) or a normal run's own edit while it runs takes it off (withoutPendingNew).
  */
 const settled = (memo: LinkMemo): LinkMemo => {
-	const { pending: _p, draft: _d, pendingQids: _q, pendingSlugs: _s, pendingPossessive: _o, pendingUnlink: _u, keepUpdatedAt: _k, ...rest } = memo;
+	const { pending: _p, draft: _d, pendingQids: _q, pendingSlugs: _s, pendingPossessive: _o, pendingMove: _m, pendingUnlink: _u, keepUpdatedAt: _k, ...rest } = memo;
 	return rest as LinkMemo;
 };
 
@@ -401,14 +456,14 @@ export const unseenMemo = (collection: string, entryId: string): LinkMemo => ({ 
 
 /** Only the fields of an edit in progress (what `settled` takes off). */
 function markerOf(memo: LinkMemo): Partial<LinkMemo> {
-	const { pending, draft, pendingQids, pendingSlugs, pendingPossessive, pendingUnlink, keepUpdatedAt } = memo;
-	return Object.fromEntries(Object.entries({ pending, draft, pendingQids, pendingSlugs, pendingPossessive, pendingUnlink, keepUpdatedAt }).filter(([, v]) => v !== undefined)) as Partial<LinkMemo>;
+	const { pending, draft, pendingQids, pendingSlugs, pendingPossessive, pendingMove, pendingUnlink, keepUpdatedAt } = memo;
+	return Object.fromEntries(Object.entries({ pending, draft, pendingQids, pendingSlugs, pendingPossessive, pendingMove, pendingUnlink, keepUpdatedAt }).filter(([, v]) => v !== undefined)) as Partial<LinkMemo>;
 }
 
 /**
- * What a possessives-only run may store: the memo as it's stored right now (read again, so a run that outlived its
- * lock can't put back an older text hash, list of linked terms or retry), with only the fields of the edit in
- * progress from the run's own copy. With nothing stored, a memo that counts as nothing remembered (unseenMemo).
+ * What a possessives-only run (or a move) may store: the memo as it's stored right now (read again, so a run that
+ * outlived its lock can't put back an older text hash, list of linked terms or retry), with only the fields of the
+ * edit in progress from the run's own copy. With nothing stored, a memo that counts as nothing remembered (unseenMemo).
  */
 const onlyMerge = (stored: LinkMemo | null, mine: LinkMemo): LinkMemo => ({ ...settled(stored ?? unseenMemo(mine.collection, mine.entryId)), ...markerOf(mine) });
 
@@ -451,7 +506,7 @@ interface MemoState {
 }
 
 /**
- * `markersOnly` (a possessives-only run): a save writes only the edit in progress over what's stored at that moment
+ * `markersOnly` (a possessives-only run, or a move): a save writes only the edit in progress over what's stored at that moment
  * (onlyMerge), and nothing when that changes nothing.
  */
 function memoState(memos: StorageCollection<LinkMemo>, key: string, initial: LinkMemo, dryRun: boolean, markersOnly = false): MemoState {
@@ -481,6 +536,16 @@ type Item = NonNullable<Awaited<ReturnType<NonNullable<PluginContext["content"]>
 
 /** The reason given when a run publishes the draft of an earlier run's edit. */
 const FINISHED = "published the draft an earlier run saved";
+
+/** Why a possessives-only run or a move leaves another kind of run's unfinished edit as it is. */
+const unfinished = (memo: LinkMemo): string =>
+	memo.pendingUnlink?.length
+		? "a removal of links is unfinished; it's left for the removal's own run"
+		: memo.pendingSlugs?.length || memo.pendingQids?.length
+			? "an edit with new links is unfinished; it's left for a normal run"
+			: memo.pendingMove?.length
+				? "a move of links is unfinished; it's left for a move"
+				: "an edit of possessives is unfinished; it's left for a normal or possessives-only run";
 
 const keepDatesOn = (options: AiOptions) => options.glossaryLinks?.keepDates === true;
 let warnedNoDatabase = false;
@@ -693,7 +758,7 @@ async function publishOwnEdit(
 }
 
 /** An outcome, with dateKept only when keepDates said something. */
-const outcomeOf = (key: string, slug: string | null, status: LinkStatus, changes: Array<LinkChange | UnlinkChange>, reason?: string, dateKept?: boolean): LinkOutcome =>
+const outcomeOf = (key: string, slug: string | null, status: LinkStatus, changes: Array<LinkChange | MoveChange | UnlinkChange>, reason?: string, dateKept?: boolean): LinkOutcome =>
 	dateKept === undefined ? { key, slug, status, changes, reason } : { key, slug, status, changes, reason, dateKept };
 
 /**
@@ -733,8 +798,9 @@ export interface EntryLinkPlan {
 /**
  * The links one entry gets, by the rules (pure): one link per entity across its Portable Text `fields` (in order),
  * none for a QID in `exclude` or one already linked to its term, none for an entity an affiliate link in any field
- * names, then the possessives right after glossary.io links moved inside them. `only`: possessives alone. A field
- * whose possessive fix fails keeps its possessives (`onFixError`). Used by linkEntry and the editor's AI Enrich button.
+ * names, then the possessives right after glossary.io links moved inside them. `only`: possessives alone; `fixes:
+ * false`: links alone (a move). A field whose possessive fix fails keeps its possessives (`onFixError`). Used by
+ * linkEntry and the editor's AI Enrich button.
  */
 export function planEntryLinks(
 	data: Record<string, unknown>,
@@ -743,7 +809,7 @@ export function planEntryLinks(
 	lookup: (qid: string) => GlossaryTarget | null,
 	config: { siteHosts: string[]; shortHosts: string[] },
 	exclude: readonly string[],
-	opts: { only?: boolean; onFixError?: (field: string, error: unknown) => void } = {},
+	opts: { only?: boolean; fixes?: false; onFixError?: (field: string, error: unknown) => void } = {},
 ): EntryLinkPlan {
 	const list = entities as LinkEntity[];
 	const handled = new Set<string>();
@@ -777,9 +843,10 @@ export function planEntryLinks(
 	}
 	// Possessives right after glossary.io links (this part's, switched ones, a person's) go inside them: "[Google]'s" → "[Google's]".
 	// A field whose fix fails (content the fix can't read) keeps its possessives where they are; the term links still go ahead.
+	// Not for a move: its links take their possessives with them, and no other link is its to change.
 	const fixes: PossessiveFix[] = [];
 	const fixFields: string[] = [];
-	for (const field of fields) {
+	for (const field of opts.fixes === false ? [] : fields) {
 		try {
 			const fixed = possessivesIo.fix(field in patch ? patch[field] : data[field]);
 			if (!fixed.fixes.length) continue;
@@ -793,20 +860,167 @@ export function planEntryLinks(
 	return { patch, terms, termFields, fixes, fixFields, handled };
 }
 
+/** What planEntryMoves would change: each field's new value, the moves, where each moved link is now, and the listed QIDs whose link stays. */
+export interface EntryMovePlan {
+	patch: Record<string, unknown>;
+	moves: MoveChange[];
+	/** Where each moved link is now: the edit's marker (LinkMemo.pendingMove). */
+	places: MovedPlace[];
+	left: Array<{ qid: string; why: string }>;
+}
+
+type Placed = LinkPlace & { field: string; order: number };
+
+/** Every link in the entry's Portable Text fields, with its field (`order`: the field's place in `fields`). */
+const placesIn = (data: Record<string, unknown>, fields: string[]): Placed[] => fields.flatMap((field, order) => linkPlaces(data[field]).map((p) => ({ ...p, field, order })));
+
+/** Which of two links comes first in the entry (below 0: `a`): by field, then block, then place in the block. */
+const compare = (a: Placed, b: Placed) => a.order - b.order || a.index - b.index || a.part - b.part || a.start - b.start;
+
+const termOf = (p: LinkPlace) => glossarySlug(p.href);
+
+/**
+ * A move (pure; since 0.57.0): each listed QID's one glossary.io link goes to the mention the rules link first now,
+ * when that's earlier. A QID is left when it isn't one of the entry's entities or has no glossary.io term, or when
+ * its term isn't linked exactly once in the entry, in a paragraph or list item (a second link was made by hand).
+ * The listed links are taken out and the rules run with every other QID excluded and no possessive fixes
+ * (planEntryLinks), so nothing new is linked or switched. A QID the rules don't add again at an earlier place gets
+ * its link back where it was, and the others are planned again without it. Only marks change: a possessive goes
+ * with its link ("[Google's]" at the new place, "Google's" at the old one).
+ */
+export function planEntryMoves(
+	data: Record<string, unknown>,
+	fields: string[],
+	entities: readonly LinkEntity[],
+	lookup: (qid: string) => GlossaryTarget | null,
+	config: { siteHosts: string[]; shortHosts: string[] },
+	qids: readonly string[],
+): EntryMovePlan {
+	const left: EntryMovePlan["left"] = [];
+	const leave = (qid: string, why: string) => void left.push({ qid, why });
+	const current = placesIn(data, fields);
+	const was = new Map<string, Placed>();
+	const slugOf = new Map<string, string>();
+	for (const qid of new Set(qids)) {
+		if (!entities.some((e) => e.qid === qid)) {
+			leave(qid, "not one of the entry's entities");
+			continue;
+		}
+		const slug = lookup(qid)?.slug;
+		if (!slug) {
+			leave(qid, "no glossary.io term");
+			continue;
+		}
+		if ([...slugOf.values()].includes(slug)) {
+			leave(qid, "another listed entity has the same term");
+			continue;
+		}
+		const links = current.filter((p) => termOf(p) === slug);
+		if (links.length !== 1) {
+			leave(qid, links.length ? "linked more than once" : "not linked");
+			continue;
+		}
+		if (!links[0].eligible) {
+			leave(qid, "not linked in a paragraph or list item");
+			continue;
+		}
+		was.set(qid, links[0]);
+		slugOf.set(qid, slug);
+	}
+	let moving = [...was.keys()];
+	while (moving.length) {
+		const slugs = moving.map((q) => slugOf.get(q)!);
+		const removed: Record<string, unknown> = Object.fromEntries(fields.map((f) => [f, removeGlossaryLinks(data[f], slugs).content]));
+		const exclude = entities.map((e) => e.qid).filter((q) => !moving.includes(q));
+		const plan = planEntryLinks({ ...data, ...removed }, fields, entities, lookup, config, exclude, { fixes: false });
+		const after: Record<string, unknown> = { ...data, ...removed, ...plan.patch };
+		const placed = placesIn(after, fields);
+		const stay = new Map<string, string>();
+		for (const qid of moving) {
+			const change = plan.terms.find((c) => c.qid === qid);
+			const now = placed.filter((p) => termOf(p) === slugOf.get(qid));
+			const order = now.length === 1 ? compare(now[0], was.get(qid)!) : 1;
+			if (!change) stay.set(qid, "the rules link no other mention");
+			else if (change.action !== "add") stay.set(qid, "the rules would switch another link");
+			else if (order === 0) stay.set(qid, "already at the first mention");
+			else if (order > 0) stay.set(qid, "the first mention the rules link isn't earlier");
+		}
+		if (stay.size) {
+			for (const [qid, why] of stay) leave(qid, why);
+			moving = moving.filter((q) => !stay.has(q));
+			continue;
+		}
+		const patch: Record<string, unknown> = {};
+		for (const f of fields) if (after[f] !== data[f]) patch[f] = after[f];
+		const moves: MoveChange[] = [];
+		const places: MovedPlace[] = [];
+		for (const qid of moving) {
+			const change = plan.terms.find((c) => c.qid === qid)!;
+			const old = was.get(qid)!;
+			const now = placed.find((p) => termOf(p) === change.slug)!;
+			moves.push({ action: "move", qid, entity: change.entity, slug: change.slug, href: change.href, anchor: change.anchor, block: change.block, why: change.why, context: change.context, oldAnchor: old.text, oldBlock: old.block, oldContext: old.context });
+			places.push({ slug: change.slug, field: now.field, index: now.index, part: now.part, start: now.start, end: now.end });
+		}
+		return { patch, moves, places, left };
+	}
+	return { patch: {}, moves: [], places: [], left };
+}
+
+/** A copy of a value without empty `marks` (a span the rules split has `marks: []` where it had none). */
+function withoutEmptyMarks(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(withoutEmptyMarks);
+	if (!value || typeof value !== "object") return value;
+	return Object.fromEntries(
+		Object.entries(value)
+			.filter(([k, v]) => !(k === "marks" && Array.isArray(v) && !v.length))
+			.map(([k, v]) => [k, withoutEmptyMarks(v)]),
+	);
+}
+
+/**
+ * Whether `after` is `before` with only these glossary.io links moved: apart from links (withoutLinks, empty marks
+ * aside) every field is as it was (the same blocks, text and formatting); every other link has the same address in
+ * the same place; and each moved term is linked exactly once in both, `before` somewhere else and `after` exactly at
+ * its place in `moved`. So the same glossary.io terms are linked, as often. Null when it is; otherwise what differs.
+ * Checked before a move is written, and how a move's unpublished draft is recognized (an editor's copy of the live
+ * entry has the same text and links, in their old places).
+ */
+export function onlyMoved(before: Record<string, unknown>, after: Record<string, unknown>, fields: string[], moved: readonly MovedPlace[]): string | null {
+	const bare = (value: unknown) => stable(withoutEmptyMarks(withoutLinks(value)));
+	if (fields.some((f) => bare(before[f]) !== bare(after[f]))) return "the text or its formatting";
+	const slugs = new Set(moved.map((m) => m.slug));
+	const was = placesIn(before, fields);
+	const now = placesIn(after, fields);
+	const others = (list: Placed[]) => JSON.stringify(list.filter((p) => !slugs.has(termOf(p) ?? "")).map((p) => [p.field, p.href, p.index, p.part, p.start, p.end]));
+	if (others(was) !== others(now)) return "another link";
+	const at = (p: Placed, m: MovedPlace) => p.field === m.field && p.index === m.index && p.part === m.part && p.start === m.start && p.end === m.end;
+	for (const m of moved) {
+		const from = was.filter((p) => termOf(p) === m.slug);
+		const to = now.filter((p) => termOf(p) === m.slug);
+		if (from.length !== 1 || to.length !== 1) return `how often ${m.slug} is linked`;
+		if (at(from[0], m) || !at(to[0], m)) return `where ${m.slug} is linked`;
+	}
+	return null;
+}
+
 /** Link one analyzed entry's entities to glossary.io (see the file comment). Throws only on unexpected errors. */
 export async function linkEntry(ctx: PluginContext, options: AiOptions, collection: string, id: string, opts: LinkOptions = {}): Promise<LinkOutcome> {
 	const key = entryKey(collection, id);
 	const memos = linkMemos(ctx);
 	const now = Date.now();
 	const only = opts.only === "possessive";
+	const move = opts.move ? [...new Set(opts.move)] : null;
+	if (only && move) throw new Error("A run moves links or fixes possessives, not both.");
+	/** A possessives-only run or a move: what's remembered stays as it is, apart from the edit's own marker. */
+	const markersOnly = only || move !== null;
 	const existing = await memos.get(key);
-	// A possessives-only run for an entry with nothing remembered starts from a memo that counts as nothing remembered (pendingNew), and its
-	// saves write only its edit in progress (memoState's markersOnly): a memo without a text hash would make the next analysis link.
-	const st = memoState(memos, key, existing ?? (only ? unseenMemo(collection, id) : { collection, entryId: id, linked: [], updated: "" }), Boolean(opts.dryRun), only);
+	// A possessives-only run (or a move) for an entry with nothing remembered starts from a memo that counts as nothing remembered (pendingNew),
+	// and its saves write only its edit in progress (memoState's markersOnly): a memo without a text hash would make the next analysis link.
+	const st = memoState(memos, key, existing ?? (markersOnly ? unseenMemo(collection, id) : { collection, entryId: id, linked: [], updated: "" }), Boolean(opts.dryRun), markersOnly);
 	/** The memo counted as nothing remembered when this run started (a possessives-only run's marker, a removal's). */
 	const unseen = st.memo.pendingNew === true;
 	/**
-	 * The end of a possessives-only run: only its edit in progress is written (or taken off), over what's stored now, and only when that
+	 * The end of a possessives-only run (or a move): only its edit in progress is written (or taken off), over what's stored now, and only when that
 	 * changes something; the text hash, the linked terms and the retry schedule are never touched (a retry would link). A memo with
 	 * nothing in it (emptyMemo: the entry had nothing remembered, and no edit is left pending) is deleted. When the delete fails, what's
 	 * left still counts as nothing remembered (pendingNew), and the next possessives-only run deletes it.
@@ -820,9 +1034,9 @@ export async function linkEntry(ctx: PluginContext, options: AiOptions, collecti
 			await memos.delete(key).catch((error: unknown) => ctx.log.warn("glossary.io links: couldn't delete an empty memo; it's deleted by the next possessives-only run", { entry: key, error: String(error) }));
 		} else if (!stored || !sameMemo(stored, merged)) await memos.put(key, { ...merged, updated: new Date().toISOString() });
 	};
-	const out = async (status: LinkStatus, slug: string | null, changes: LinkChange[] = [], reason?: string, dateKept?: boolean): Promise<LinkOutcome> => {
+	const out = async (status: LinkStatus, slug: string | null, changes: Array<LinkChange | MoveChange> = [], reason?: string, dateKept?: boolean): Promise<LinkOutcome> => {
 		if (opts.dryRun) return outcomeOf(key, slug, status, changes, reason, dateKept);
-		if (!only) {
+		if (!markersOnly) {
 			// A memo that counted as nothing remembered becomes an ordinary one only when the text is recorded with it, or a person's run says so
 			// (forgetNew). Otherwise (a retry, which has no text hash) it keeps counting as nothing remembered, also after an edit of this run's
 			// (publishOwnEdit took the flag off while it ran): a memo without a text hash and without the flag would make the next analysis link.
@@ -837,7 +1051,7 @@ export async function linkEntry(ctx: PluginContext, options: AiOptions, collecti
 		return outcomeOf(key, slug, status, changes, reason, dateKept);
 	};
 	// Exclusions count from the start, so a run that has to wait (a draft, a recent save) can't link them later.
-	if (opts.exclude?.length && !opts.dryRun && !only) st.memo = { ...st.memo, linked: [...new Set([...st.memo.linked, ...opts.exclude])].sort() };
+	if (opts.exclude?.length && !opts.dryRun && !markersOnly) st.memo = { ...st.memo, linked: [...new Set([...st.memo.linked, ...opts.exclude])].sort() };
 
 	const content = ctx.content;
 	if (!content?.get || !content.update || !content.getVersioned || !content.publish) throw new Error("Content write access is unavailable.");
@@ -858,11 +1072,15 @@ export async function linkEntry(ctx: PluginContext, options: AiOptions, collecti
 	if (!item || item.status !== "published") return out("skipped", item?.slug ?? null, [], "not published");
 	if (item.slug && (config.skip.has(item.slug) || config.skip.has(`${collection}:${item.slug}`))) return out("skipped", item.slug, [], "on the skip list");
 
-	// A possessives-only run finishes or drops only a possessives-only edit's marker. A removal's marker, or a link edit's (its draft has
-	// adds or switches), is left exactly as it is, with nothing published and nothing remembered or forgotten: settling a removal here
-	// would leave its retry behind as a request to link, and publishing a link edit's draft links. The normal paths handle those.
-	if (only && (st.memo.pendingUnlink?.length || st.memo.pendingSlugs?.length || st.memo.pendingQids?.length)) {
-		return outcomeOf(key, item.slug, "draft", [], st.memo.pendingUnlink?.length ? "a removal of links is unfinished; it's left for the removal's own run" : "an edit with new links is unfinished; it's left for a normal run");
+	// A possessives-only run finishes or drops only a possessives-only edit's marker. A removal's marker, a link edit's (its draft has
+	// adds or switches) or a move's, is left exactly as it is, with nothing published and nothing remembered or forgotten: settling a removal
+	// here would leave its retry behind as a request to link, and publishing a link edit's draft links. The other paths handle those.
+	if (only && (st.memo.pendingUnlink?.length || st.memo.pendingSlugs?.length || st.memo.pendingQids?.length || st.memo.pendingMove?.length)) {
+		return outcomeOf(key, item.slug, "draft", [], unfinished(st.memo));
+	}
+	// A move, likewise, finishes or drops only a move's marker.
+	if (move && (st.memo.pendingUnlink?.length || st.memo.pendingSlugs?.length || st.memo.pendingQids?.length || st.memo.pendingPossessive)) {
+		return outcomeOf(key, item.slug, "draft", [], unfinished(st.memo));
 	}
 
 	const waiting = await waitOrFinish(ctx, options, st, { collection, id, item, fields: fields.map((f) => f.slug), now, dryRun: opts.dryRun });
@@ -876,6 +1094,39 @@ export async function linkEntry(ctx: PluginContext, options: AiOptions, collecti
 		const slug = term ? glossarySlug(term.url) : null;
 		return term && slug ? { slug, names: term.names ?? [] } : null;
 	};
+
+	if (move) {
+		const fieldSlugs = fields.map((f) => f.slug);
+		const plan = movesIo.plan(item.data, fieldSlugs, entities, lookup, config, move);
+		const moved = async (status: LinkStatus, changes: MoveChange[] = [], dateKept?: boolean): Promise<LinkOutcome> => {
+			const outcome = await out(status, item.slug, changes, undefined, dateKept);
+			return plan.left.length ? { ...outcome, left: plan.left } : outcome;
+		};
+		// Checked before anything is written (a dry run too): only these links move. The text, every other link and the terms linked stay.
+		const differs = plan.moves.length ? onlyMoved(item.data, { ...item.data, ...plan.patch }, fieldSlugs, plan.places) : null;
+		if (differs) {
+			ctx.log.error("glossary.io links: a move would change more than where its links are; nothing was written", { entry: key, slug: item.slug, differs });
+			throw new Error(`A move would change more than where its links are (${differs}); nothing was written.`);
+		}
+		if (opts.dryRun) return moved(plan.moves.length ? "planned" : "unchanged", plan.moves);
+		if (!plan.moves.length) return moved("unchanged");
+		const edit = await publishOwnEdit(ctx, options, st, {
+			collection,
+			id,
+			item,
+			info,
+			patch: plan.patch,
+			marker: { pendingMove: plan.places },
+			collided: "glossary.io links: a save landed while links were moved; nothing was published. Check the entry's revisions.",
+		}).catch(async (error: unknown) => {
+			// As for a possessives-only run: nothing is left remembered but an edit still pending, which the next move finishes.
+			await endOnly().catch(() => undefined);
+			throw error;
+		});
+		if (edit.status === "conflict") return moved("conflict");
+		if (edit.status === "collided" || edit.status === "staged") return moved(edit.status, plan.moves);
+		return moved("linked", plan.moves, edit.dateKept);
+	}
 
 	const { patch, terms, fixes, handled } = planEntryLinks(
 		item.data,
@@ -1043,18 +1294,32 @@ export async function unlinkEntry(ctx: PluginContext, options: AiOptions, collec
  * possessives inside glossary.io links (ownPossessiveDraft) is recognized by
  * what such an edit can do, not only by its text: an editor's draft that
  * removed or re-pointed a link, or changed anything else, is never taken for it.
+ * A move's draft has the live text and the live entry's glossary links, so
+ * neither says anything: it's recognized only with each moved link exactly
+ * where the move put it (memo.pendingMove), every other link where it is live,
+ * and nothing else changed (onlyMoved); an editor's copy of the live entry has
+ * the moved links in their old places.
  */
 async function ownDraft(ctx: PluginContext, collection: string, item: { id: string; version?: number; data: Record<string, unknown>; draftRevisionId?: string | null }, memo: LinkMemo, fields: string[]): Promise<boolean> {
 	if (memo.draft && memo.draft === item.draftRevisionId) return true;
 	const removal = memo.pendingUnlink?.length ? memo.pendingUnlink : null;
 	const possessive = (memo.pendingPossessive ?? 0) > 0;
-	if (memo.pending === undefined || item.version !== memo.pending + 1 || (!memo.pendingSlugs?.length && !removal && !possessive) || !item.draftRevisionId || !ctx.content?.getRevision) return false;
+	const moved = memo.pendingMove?.length ? memo.pendingMove : null;
+	if (memo.pending === undefined || item.version !== memo.pending + 1 || (!memo.pendingSlugs?.length && !removal && !possessive && !moved) || !item.draftRevisionId || !ctx.content?.getRevision) return false;
 	const draft = await ctx.content.getRevision(collection, item.id, item.draftRevisionId).catch(() => null);
 	const data = (draft as { data?: Record<string, unknown> } | null)?.data;
 	if (!data) return false;
 	const sameText = fields.every((f) => !(f in data) || bodyText(data[f]) === bodyText(item.data[f]));
 	const others = Object.keys(data).filter((k) => !k.startsWith("_") && !fields.includes(k) && k in item.data);
 	const othersSame = () => others.every((k) => stable(data[k]) === stable(item.data[k]));
+	if (moved) {
+		try {
+			return sameText && othersSame() && onlyMoved(item.data, Object.fromEntries(fields.map((f) => [f, f in data ? data[f] : item.data[f]])), fields, moved) === null;
+		} catch {
+			// Content the check can't read: not this part's draft.
+			return false;
+		}
+	}
 	if (!removal) {
 		const slugs = new Set(fields.flatMap((f) => [...linkedGlossarySlugs(data[f])]));
 		const linksThere = sameText && (memo.pendingSlugs ?? []).every((s) => slugs.has(s));
