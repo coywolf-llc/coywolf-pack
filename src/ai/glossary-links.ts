@@ -927,6 +927,50 @@ export function linkHrefsIn(content: unknown): string[] {
 	return out;
 }
 
+/** A link in a Portable Text value, and where it is (linkPlaces). */
+export interface LinkPlace {
+	href: string;
+	/** The top-level item it's in. */
+	index: number;
+	/** Its block within that item, in order (0 when the item is the block itself). */
+	part: number;
+	/** In a top-level paragraph or list item: not a heading, a quote, or a block nested in something else. */
+	eligible: boolean;
+	/** Where its text starts and ends in its block's text. */
+	start: number;
+	end: number;
+	block: string;
+	text: string;
+	context: string;
+}
+
+/**
+ * Every link in a Portable Text value, nested blocks included, in order: a run
+ * of spans with links to the same address is one link (EmDash sometimes saves
+ * one link in pieces). Throws on a span whose marks aren't a list: a link in it
+ * can't be told.
+ */
+export function linkPlaces(content: unknown): LinkPlace[] {
+	const out: LinkPlace[] = [];
+	(Array.isArray(content) ? content : []).forEach((item, index) => {
+		let part = 0;
+		eachBlock(
+			item,
+			(block) => {
+				if (block.children.some((c) => isSpan(c) && c.marks != null && !Array.isArray(c.marks))) throw new Error("a span's marks aren't a list");
+				const tb = textBlockOf(block, index);
+				for (const run of linkRuns(tb)) {
+					const end = run.start + run.text.length;
+					out.push({ href: run.href, index, part, eligible: block === item && tb.eligible, start: run.start, end, block: tb.key, text: run.text, context: context(tb.text, run.start, end) });
+				}
+				part++;
+			},
+			1,
+		);
+	});
+	return out;
+}
+
 /**
  * A copy of a Portable Text value as it is apart from its links: in every
  * block (nested ones too) the link markDefs and their marks are gone, spans
