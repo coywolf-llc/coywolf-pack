@@ -21,8 +21,9 @@
  *    mention inside quotation marks is used only when there's no other. So is
  *    a one-word name at the start of a sentence ("Signal is free"), where the
  *    capital can't show it's the name, unless the entry also has that name
- *    capitalized in the middle of a sentence in a paragraph or list item ("I
- *    use Signal daily"; since 0.57.0): then the first mention is linked.
+ *    capitalized in the middle of a sentence, outside quotation marks, in a
+ *    paragraph or list item ("I use Signal daily"; since 0.57.0): then the
+ *    first mention is linked.
  *    Lowercase names ("email"), abbreviations and names of several words are
  *    linked at a sentence start like anywhere else. A possessive right after
  *    the mention is linked with it ("Google's", "Threads’"); a switched link
