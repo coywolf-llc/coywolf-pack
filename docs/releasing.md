@@ -33,7 +33,7 @@ A latest job whose Kumo isn't the newest release's pin ends early with a notice,
 
 ## Dependencies
 
-[`.github/dependabot.yml`](../.github/dependabot.yml) opens one pull request a week for the npm devDependencies and one for the GitHub Actions versions, each tested by CI. It raises the devDependency ranges in `package.json` to the versions it installs. It leaves `peerDependencies` (the ranges sites may install) alone: change those by hand. It also skips `@cloudflare/kumo` (see above) and TypeScript majors.
+[`.github/dependabot.yml`](../.github/dependabot.yml) opens one pull request a week for the npm devDependencies and one for the GitHub Actions versions, each tested by CI. It raises the devDependency ranges in `package.json` to the versions it installs. It must leave `peerDependencies` (the ranges sites may install) alone: change those by hand. Dependabot raises a peer range too when the same package is also a devDependency, so it skips every package that is in both lists: the site stack, `@cloudflare/kumo` (see above), `@tanstack/react-query` and `@phosphor-icons/react`. Update those devDependencies by hand, and keep the peer range as it is unless the pack needs the newer version. When you add a peerDependency that is also a devDependency, add it to the `ignore` list in `dependabot.yml`. Dependabot also skips TypeScript majors.
 
 ## npm setup (once)
 

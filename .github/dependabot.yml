@@ -2,7 +2,8 @@
 # devDependencies and one for the GitHub Actions, each run through CI (ci.yml).
 #
 # Only devDependencies are updated. The peerDependencies are the ranges sites may
-# install and change only by hand (Dependabot doesn't edit them).
+# install and change only by hand. Dependabot raises a peer range too when the same
+# package is also a devDependency, so each package in both lists is ignored below.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -28,6 +29,10 @@ updates:
       - dependency-name: zod
       # Follows the exact version EmDash's admin pins (CI fails when they differ): changed by hand with EmDash.
       - dependency-name: "@cloudflare/kumo"
+      # Also peerDependencies: Dependabot would raise the peer range with the devDependency
+      # (it did in #192), so a site would have to update them to install the next pack.
+      - dependency-name: "@tanstack/react-query"
+      - dependency-name: "@phosphor-icons/react"
       # A new TypeScript major is its own change.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
