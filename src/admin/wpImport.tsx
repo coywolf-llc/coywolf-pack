@@ -1240,7 +1240,7 @@ function RedirectsStep({ wxr, onWxr }: { wxr: WxrInfo | null; onWxr: (info: WxrI
 				{wxr === null && <ChooseExport label="Choose export file (old slugs)" onXml={(xml) => onWxr(readWxr(xml))} />}
 				{wxr !== null && <p className="text-sm">{plural(wxr.oldSlugs.rules.length, "old-slug redirect", "old-slug redirects")} in the export.</p>}
 			</div>
-			<div className="grid gap-4 lg:grid-cols-2">
+			<div className="grid gap-4 cw-lg-cols-2">
 				{REDIRECT_SOURCES.map((s) => (
 					<div key={s.key} className="space-y-1">
 						<InputArea
@@ -1368,7 +1368,7 @@ function DefaultsStep() {
 			title="A. Player and download card defaults (before importing)"
 			description="Video Manager and Coywolf Files blocks that didn't set an option used the plugin's settings. Paste them before importing so converted blocks look the same. Without them, the plugins' own defaults are used."
 		>
-			<div className="grid gap-4 lg:grid-cols-2">
+			<div className="grid gap-4 cw-lg-cols-2">
 				<div className="space-y-1">
 					<InputArea label="Video Manager settings (JSON)" rows={4} className="font-mono text-xs" value={cvm} onChange={(e: React.ChangeEvent<HTMLTextAreaElement>) => setCvm(e.target.value)} />
 					<p className="text-xs text-kumo-subtle">

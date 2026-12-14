@@ -1154,7 +1154,8 @@ test("replacing a media file: EmDash runs media:afterUpload with the item's id a
 	const runtime = [...emdashDist.values()].find((src) => src.includes("async handleMediaReplaceMetadata("));
 	assert.ok(runtime, `EmDash ${emdashVersion} has no handleMediaReplaceMetadata`);
 	const replace = methodSource(runtime, "handleMediaReplaceMetadata");
-	const fires = /this\.hooks\.hasHooks\("media:afterUpload"\)[\s\S]*?id: item\.id,[\s\S]*?mimeType: item\.mimeType,[\s\S]*?this\.runMediaAfterUploadHook\(mediaItem\)/.test(replace);
+	// EmDash 1.8.0 also passes who replaced it (the hook's optional `actor`); the item is still the first argument.
+	const fires = /this\.hooks\.hasHooks\("media:afterUpload"\)[\s\S]*?id: item\.id,[\s\S]*?mimeType: item\.mimeType,[\s\S]*?this\.runMediaAfterUploadHook\(mediaItem(?:, actor)?\)/.test(replace);
 	assert.ok(fires, `EmDash ${emdashVersion} no longer runs media:afterUpload after a replaced file: update the replace notes in src/images/pack.ts, docs/images.md and docs/ai.md`);
 });
 
@@ -1267,15 +1268,26 @@ test("sign-in email limits: the pack counts in EmDash's _emdash_rate_limits the 
 
 test("trash prompt: the admin's content calls go through the global fetch, with the URL and method the prompt watches", async () => {
 	const { removalFromRequest } = await import("../src/admin/trash-prompt-core.ts");
-	// src/admin/trash-prompt-core.ts wraps window.fetch: the admin must look fetch up when it calls, not keep its own reference.
+	// src/admin/trash-prompt-core.ts wraps window.fetch: the admin must look fetch up when it calls, not keep its own
+	// reference, and pass the request's URL and init (its method) on. EmDash 1.8.0's apiFetch hands both to
+	// sendApiRequest (adding redirect: "error"), which makes the call.
 	const apiFetch = functionSource(admin, "apiFetch");
-	assert.match(apiFetch, /(?<![\w$.])fetch\(/, `EmDash's apiFetch no longer calls the global fetch:\n${apiFetch}`);
+	const handOff = apiFetch.match(/^function apiFetch\((\w+), (\w+)\) \{\s*return (\w+)\(String\(\1\), \{\s*\.\.\.\2,/);
+	const caller = handOff ? functionSource(admin, handOff[3]) : apiFetch;
+	const [, url, init] = caller.match(/^function \w+\((\w+), (\w+)\)/) ?? [];
+	assert.ok(
+		url && new RegExp(String.raw`(?<![\w$.])fetch\(${url}, \{\s*\.\.\.${init},`).test(caller),
+		`EmDash's apiFetch no longer calls the global fetch with the request's URL and init:\n${apiFetch}${handOff ? `\n${caller}` : ""}`,
+	);
 	assert.match(admin, /const API_BASE = "\/_emdash\/api";/);
+	// EmDash 1.8.0 builds the path with apiPath (each value one percent-encoded segment: removalFromRequest decodes them)
+	// from API_BASE_PATH, and adds the locale with withQuery.
 	const del = functionSource(admin, "deleteContent");
-	assert.match(del, /apiFetch\(`\$\{API_BASE\}\/content\/\$\{collection\}\/\$\{id\}(?:`|\$\{params)/, del);
+	assert.match(del, /apiFetch\((?:withQuery\(apiPath)?`\$\{API_BASE(?:_PATH)?\}\/content\/\$\{collection\}\/\$\{id\}(?:`|\$\{params)/, del);
 	assert.match(del, /method: "DELETE"/, del);
 	const unpublish = functionSource(admin, "unpublishContent");
-	assert.match(unpublish, /apiFetch\(`\$\{API_BASE\}\/content\/\$\{collection\}\/\$\{id\}\/unpublish(?:`|\$\{params)/, unpublish);
+	assert.match(unpublish, /apiFetch\((?:withQuery\(apiPath)?`\$\{API_BASE(?:_PATH)?\}\/content\/\$\{collection\}\/\$\{id\}\/unpublish(?:`|\$\{params)/, unpublish);
+	if (/API_BASE_PATH/.test(del + unpublish)) assert.match(admin, /const API_BASE_PATH = apiPath`\/_emdash\/api`;/);
 	assert.match(unpublish, /method: "POST"/, unpublish);
 	// What those calls look like, with the locale query EmDash adds.
 	assert.deepEqual(removalFromRequest("DELETE", "/_emdash/api/content/posts/01JABC?locale=en"), { id: "posts:01JABC", reason: "deleted" });

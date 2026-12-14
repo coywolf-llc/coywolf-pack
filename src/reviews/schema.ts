@@ -5,7 +5,7 @@
  * (attachPageReviews); with the graph off, the page:metadata hook here prints
  * standalone JSON-LD instead.
  */
-import type { PageMetadataContribution, PageMetadataEvent, PluginContext } from "emdash";
+import type { PageMetadataContribution, PageMetadataEvent, PluginContext, PublicPageContext } from "emdash";
 
 import { cachedCtxFeatures, isOn } from "../core/features.js";
 import { noteReadFailure, readFailures } from "../core/read-failures.js";
@@ -16,7 +16,12 @@ import { BLOCK_TYPE, type Node, type Review, attachReviews, findReviewBlocks, no
 /** Text every stored review block contains: entry columns without it can't hold one (and aren't parsed). */
 export const REVIEW_MARKER = `"${BLOCK_TYPE}"`;
 
-type Page = PageMetadataEvent["page"];
+/**
+ * The page fields read here. Schema & Social also passes pages it builds for
+ * its admin preview, so this is the public page context, not the hook's
+ * (EmDash 1.8.0 adds `preview` to the hook's page; nothing here reads it).
+ */
+type Page = PublicPageContext;
 
 const TTL_MS = 5 * 60_000;
 const MAX_CACHED = 300;

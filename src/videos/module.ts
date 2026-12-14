@@ -4,7 +4,7 @@
  * captions and the Stream webhook.
  */
 import { PluginRouteError, definePluginRoute } from "emdash";
-import type { PageMetadataContribution, PageMetadataEvent } from "emdash";
+import type { PageMetadataContribution, PageMetadataEvent, PublicPageContext } from "emdash";
 import { z } from "zod";
 
 import { absoluteUrl, entryUrl } from "../core/content-url.js";
@@ -352,9 +352,11 @@ async function removeLocal(ctx: Ctx, uid: string): Promise<void> {
 /**
  * VideoObject nodes (no @context) for the videos embedded in a page's entry.
  * Schema & Social folds these into its @graph; on their own they're emitted
- * by pageMetadata below.
+ * by pageMetadata below. `page` is the public page context, not the hook's:
+ * Schema & Social also passes pages it builds for its admin preview (EmDash
+ * 1.8.0 adds `preview` to the hook's page; nothing here reads it).
  */
-export async function entryVideoObjects(ctx: Ctx, page: PageMetadataEvent["page"], embeds?: EmbedEntry | null): Promise<Record<string, unknown>[]> {
+export async function entryVideoObjects(ctx: Ctx, page: PublicPageContext, embeds?: EmbedEntry | null): Promise<Record<string, unknown>[]> {
 	const contributions = await videoContributions(ctx, page, embeds);
 	return (contributions ?? []).flatMap((c) => {
 		if (c.kind !== "jsonld" || Array.isArray(c.graph)) return [];
@@ -374,7 +376,7 @@ async function pageMetadata(event: PageMetadataEvent, ctx: Ctx): Promise<PageMet
  * (undefined: read it here). The videos' metadata and counts are shared with
  * the page's Coywolf Video blocks (videoFacts), so each is read once per page.
  */
-async function videoContributions(ctx: Ctx, page: PageMetadataEvent["page"], embeds?: EmbedEntry | null): Promise<PageMetadataContribution[] | null> {
+async function videoContributions(ctx: Ctx, page: PublicPageContext, embeds?: EmbedEntry | null): Promise<PageMetadataContribution[] | null> {
 	if (!page.content) return null;
 	const entry = embeds !== undefined ? embeds : await embedStore(ctx).get(embedKey(page.content.collection, page.content.id));
 	// Legacy WordPress markers are rendered (with their own schema) by the theme.

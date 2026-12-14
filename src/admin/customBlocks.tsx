@@ -296,7 +296,7 @@ export function CustomBlocksPage() {
 								classes in your theme's CSS.
 							</p>
 						</div>
-						<div className="grid gap-6 lg:grid-cols-2">
+						<div className="grid gap-6 cw-lg-cols-2">
 							<PreviewSection id="cw-cb-note-preview" title="Note block preview" css={CUSTOM_BLOCKS_CSS} html={notes} />
 							<div className="space-y-6">
 								<PreviewSection id="cw-cb-details-preview" title="Details block preview" css={CUSTOM_BLOCKS_CSS} html={details} />
