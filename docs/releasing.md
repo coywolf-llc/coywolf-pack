@@ -18,7 +18,7 @@ Each release is a version tag, a GitHub release and an npm version of `@coywolf/
 | Job | EmDash | Kumo | Runs |
 | --- | --- | --- | --- |
 | The sites | 1.7.0 | 2.19.0 | Always |
-| Latest EmDash | the newest release | 2.19.0 | While the newest release pins Kumo 2.19.0 (EmDash 1.7.0 does) |
+| Latest EmDash | the newest release | 2.19.0 | While the newest release pins Kumo 2.19.0 (EmDash 1.7.0 and 1.8.0 do) |
 
 A latest job whose Kumo isn't the newest release's pin ends early with a notice, and a pin that no job covers fails the run. While the sites run the newest release, the two jobs test the same versions.
 

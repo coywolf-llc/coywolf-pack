@@ -210,6 +210,20 @@ test("a send the provider doesn't confirm in time counts as sent (unconfirmed): 
 	assert.equal((await alerts.readState(ctx)).log.at(-1).unconfirmed, 1);
 });
 
+test("what was sent is remembered for 30 days, counted on the check's clock (not the machine's)", async () => {
+	const ctx = fakeCtx({ features: { backups: true } });
+	const sentDays = async () => Object.values((await alerts.readState(ctx)).sent);
+	await health.recordTaskOutcome(ctx.kv, "backups-daily", new Error("x"), new Date(NOW - 3600_000));
+	await alerts.checkAlerts(ctx, NOW);
+	assert.deepEqual(await sentDays(), ["2026-11-10"], "kept, however far the machine's date is from the check's");
+	// Nothing more to send (the alert is turned off): the later checks only tidy the record.
+	await ctx.settings.set("alertsSettings", { alerts: { backupFailed: false } });
+	await alerts.checkAlerts(ctx, NOW + 30 * DAY);
+	assert.deepEqual(await sentDays(), ["2026-11-10"], "30 days on: still kept");
+	await alerts.checkAlerts(ctx, NOW + 31 * DAY);
+	assert.deepEqual(await sentDays(), [], "31 days on: dropped");
+});
+
 test("the digest isn't sent twice within six days", async () => {
 	const ctx = fakeCtx({ features: { backups: true, "alerts.digest": true } });
 	await health.recordTaskOutcome(ctx.kv, "backups-daily", null, new Date(NOW));

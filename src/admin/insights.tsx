@@ -543,7 +543,7 @@ function FathomCard(props: { parts: ReturnType<typeof useParts>; status: Status;
 								<td className="py-2 cw-pe-4 text-end tabular-nums">{num(r.month.pageviews)}</td>
 							</tr>
 						</Table>
-						<div className="grid gap-5 lg:grid-cols-2">
+						<div className="grid gap-5 cw-lg-cols-2">
 							<div className="space-y-2">
 								<h3 className="text-sm font-medium">Top pages, last 7 days</h3>
 								<PagesTable caption="Most viewed pages in the last 7 days" pages={r.weekPages} />
@@ -757,7 +757,7 @@ function SearchCard(props: { parts: ReturnType<typeof useParts>; status: Status 
 									: `Last ${r.days} days: ${num(r.searches)} searches counted, ${num(r.noResults)} of them found nothing (${pct(r.noResults, r.searches)}).`}
 								{r.since && r.searches > 0 ? ` Counting since ${day(r.since)}.` : ""}
 							</p>
-							<div className="grid gap-5 lg:grid-cols-2">
+							<div className="grid gap-5 cw-lg-cols-2">
 								<div className="space-y-2">
 									<h3 className="text-sm font-medium">Top searches</h3>
 									{r.top.length ? <QueryTable caption="The most frequent searches" rows={r.top} /> : <p className="text-sm text-kumo-subtle">None searched {r.minShown} times on {r.minDays} different days yet.</p>}

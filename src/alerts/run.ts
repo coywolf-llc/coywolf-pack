@@ -113,9 +113,14 @@ export async function readState(ctx: PluginContext): Promise<AlertsState> {
 	return { ...emptyState(), ...(stored ?? {}) };
 }
 
-async function writeState(ctx: PluginContext, state: AlertsState): Promise<void> {
+/**
+ * Save the state. `now` is the time the caller works with (the check's or
+ * the digest's), so the 30 days are counted on the same clock as the days it
+ * just recorded: a record made "today" is never older than the cutoff.
+ */
+async function writeState(ctx: PluginContext, state: AlertsState, now = Date.now()): Promise<void> {
 	// Keep the record small: sent keys from the last 30 days, the last 20 sends.
-	const cutoff = today(Date.now() - 30 * 86_400_000);
+	const cutoff = today(now - 30 * 86_400_000);
 	state.sent = Object.fromEntries(Object.entries(state.sent).filter(([, day]) => day >= cutoff));
 	state.log = state.log.slice(-20);
 	await ctx.kv.set(STATE_KEY, state);
@@ -364,7 +369,7 @@ export async function checkAlerts(ctx: PluginContext, now = Date.now()): Promise
 		if (!to.length && dueIssues(issues, state, now).length) result = { sent: 0, failed: 0, unconfirmed: 0, error: "No recipients: the site has no admins with an email address, or the list is empty." };
 		if (plan.length) {
 			for (const p of plan) for (const i of p.due) state.sent[sentKey(i.key, p.address)] = day;
-			await writeState(ctx, state);
+			await writeState(ctx, state, now);
 			const site = await siteFacts(ctx);
 			result = { sent: 0, failed: 0, unconfirmed: 0 };
 			let subject = "";
@@ -403,7 +408,7 @@ export async function checkAlerts(ctx: PluginContext, now = Date.now()): Promise
 	const sentToday = new Set(Object.entries(state.sent).filter(([, d]) => d === day).map(([k]) => k));
 	const active = new Set(state.active);
 	state.active = [...new Set([...active, ...sentToday])].filter((k) => issues.some((i) => i.lasting && k.startsWith(`${i.key}|`)));
-	await writeState(ctx, state);
+	await writeState(ctx, state, now);
 	return { issues: issues.length, sent: [...delivered.values()], ...(result ? { result } : {}) };
 }
 
@@ -508,12 +513,12 @@ export async function sendDigest(
 	// Recorded before sending: a run cut off mid-send, or fired twice, doesn't send the digest again this week.
 	const previous = state.lastDigestAt;
 	state.lastDigestAt = new Date(now).toISOString();
-	await writeState(ctx, state);
+	await writeState(ctx, state, now);
 	const result = await sendToAll(ctx, to, email);
 	// Nobody got it (every send failed outright): the next run may try again.
 	if (!result.sent && !result.unconfirmed) state.lastDigestAt = previous;
 	state.log.push({ at: new Date(now).toISOString(), kind: "digest", subject: email.subject, sent: result.sent, failed: result.failed, ...(result.unconfirmed ? { unconfirmed: result.unconfirmed } : {}), ...(result.error ? { error: result.error } : {}) });
-	await writeState(ctx, state);
+	await writeState(ctx, state, now);
 	return { sections: sections.length, result };
 }
 

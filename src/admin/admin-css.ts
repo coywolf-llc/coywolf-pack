@@ -51,6 +51,7 @@ export const ADMIN_CSS = `.cw-fill-tint{fill:var(--color-kumo-tint)}
 @media (min-width:64rem){
 .cw-lg-block{display:block}
 .cw-lg-table-cell{display:table-cell}
+.cw-lg-cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}
 .cw-lg-cols-6{grid-template-columns:repeat(6,minmax(0,1fr))}
 .cw-lg-cols-20-fill{grid-template-columns:minmax(0,20rem) minmax(0,1fr)}
 .cw-lg-cols-24-fill{grid-template-columns:minmax(0,24rem) minmax(0,1fr)}
