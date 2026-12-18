@@ -10,8 +10,9 @@
  *                                     { name, brand, rating, strengths, shortcomings })
  *   <Review {...markerAttrs} />      (same, spread)
  *
- * Schema isn't printed here; pass the same reviews as page.coywolf.reviews
- * (see reviewFromAttrs) and Review schema adds them to the page's JSON-LD.
+ * Schema isn't printed here; pass the same reviews with coywolfPage() from
+ * @coywolf/emdash/page (see reviewFromAttrs) and Review schema adds them to
+ * the page's JSON-LD.
  * The CSS is inlined once per page, before the first box, so no layout shift.
  */
 import { normalizeReview, pageCss, renderReviewHtml, reviewFromAttrs } from "../../reviews/lib.js";

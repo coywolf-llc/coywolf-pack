@@ -290,7 +290,7 @@ export function normalizeReview(input: unknown): Review | null {
  * `{ name, brand, rating, strengths, shortcomings }`, pros and cons as <ul>
  * HTML, plus the book fields `author`, `isbn`, `publisher`, `genre`,
  * `copyright` and the software fields `os`, `category`) in the block's shape,
- * for <Review> and `page.coywolf.reviews`.
+ * for <Review> and the `reviews` a theme passes with coywolfPage().
  */
 export function reviewFromAttrs(attrs: unknown): Record<string, unknown> {
 	if (!attrs || typeof attrs !== "object") return {};

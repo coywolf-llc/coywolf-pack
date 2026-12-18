@@ -137,6 +137,31 @@ test("a theme that passes the entry (page.coywolf.entry) saves the bylines and c
 	assert.ok(!log.some((l) => l.startsWith("schemaAuthors.getMany")), log.join("\n"));
 });
 
+test("data recorded with coywolfPage() reaches a page without the coywolf key (EmDash 1.8.0's hook copy), same output", async () => {
+	const { AsyncLocalStorage } = await import("node:async_hooks");
+	const { coywolfPage } = await import("../src/page.ts");
+	const key = Symbol.for("emdash:request-context");
+	const before = globalThis[key];
+	const als = new AsyncLocalStorage();
+	globalThis[key] = als;
+	try {
+		invalidateSchemaConfig();
+		const log = [];
+		const { coywolf, ...bare } = page;
+		const entry = { id: "my-post", data: { id: "e1", bylines: [{ byline: bylines.b1 }, { byline: bylines.b2 }], content: [] } };
+		const out = await als.run({}, async () => {
+			coywolfPage(bare, { ...coywolf, entry });
+			// EmDash 1.8.0 projects the page for each hook: only its declared fields, no `coywolf`.
+			return schemaContributions(fakeCtx(log), { ...bare }, {}, features);
+		});
+		assert.equal(`${JSON.stringify(out, null, "\t")}\n`, readFileSync(FIXTURE, "utf8"));
+		assert.ok(!log.some((l) => l.startsWith("bylines.getEntriesBylines") || l.startsWith("content.get")), log.join("\n"));
+		assert.ok(!log.some((l) => l.startsWith("warn:")), log.join("\n"));
+	} finally {
+		globalThis[key] = before;
+	}
+});
+
 test("an entry passed for another page is ignored (its bylines aren't used)", async () => {
 	invalidateSchemaConfig();
 	const log = [];

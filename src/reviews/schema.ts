@@ -1,7 +1,8 @@
 /**
  * Review schema for a rendered page: the `coywolf-review` blocks in the
- * entry, plus any reviews the theme passes as `page.coywolf.reviews` (legacy
- * WordPress markers). Schema & Social folds them into its @graph
+ * entry, plus any reviews the theme passes with coywolfPage()
+ * (`@coywolf/emdash/page`; legacy WordPress markers), read through
+ * themePageData(). Schema & Social folds them into its @graph
  * (attachPageReviews); with the graph off, the page:metadata hook here prints
  * standalone JSON-LD instead.
  */
@@ -10,6 +11,7 @@ import type { PageMetadataContribution, PageMetadataEvent, PluginContext, Public
 import { cachedCtxFeatures, isOn } from "../core/features.js";
 import { noteReadFailure, readFailures } from "../core/read-failures.js";
 import { siteName } from "../core/site.js";
+import { themePageData } from "../page.js";
 import { originOf, pageUrl } from "../schema/graph.js";
 import { BLOCK_TYPE, type Node, type Review, attachReviews, findReviewBlocks, normalizeReview, reviewDocuments } from "./lib.js";
 
@@ -29,7 +31,7 @@ const MAX_CACHED = 300;
 const memo = new Map<string, { at: number; stamp: string; reviews: Review[] }>();
 
 function themeReviews(page: Page): Review[] {
-	const themed = (page as Page & { coywolf?: { reviews?: unknown } }).coywolf?.reviews;
+	const themed = themePageData(page)?.reviews;
 	if (!Array.isArray(themed)) return [];
 	return themed
 		.slice(0, 20)
@@ -117,7 +119,7 @@ export async function pageReviewsStep(ctx: PluginContext, page: Page, origin: st
 export async function reviewsMetadata(event: PageMetadataEvent, ctx: PluginContext): Promise<PageMetadataContribution[] | null> {
 	if (isOn(await cachedCtxFeatures(ctx), "schema.graph")) return null;
 	const page = event.page;
-	const entry = (page as Page & { coywolf?: { entry?: { data?: unknown } } }).coywolf?.entry;
+	const entry = themePageData(page)?.entry as { data?: unknown } | undefined;
 	const data = entry?.data && typeof entry.data === "object" ? (entry.data as Record<string, unknown>) : undefined;
 	const reviews = await pageReviews(ctx, page, data && (typeof data.id !== "string" || data.id === page.content?.id) ? data : undefined);
 	if (!reviews.length) return null;

@@ -34,15 +34,23 @@ Nothing to configure beyond the Schema page. The module reads the site database 
 
 ### Pass the entry to save reads
 
-A theme that renders an entry already has it (from `getEmDashEntry()`), with its bylines hydrated by EmDash. Pass it on the page context as `coywolf.entry`, and Schema & Social takes the credited bylines (`entry.data.bylines`) and the entry's blocks (for review schema) from it instead of reading them again: two to five fewer queries per page. It's only used when `entry.data.id` is the page's `content.id`. `coywolf.bylines` (just the credits) works too.
+A theme that renders an entry already has it (from `getEmDashEntry()`), with its bylines hydrated by EmDash. Pass it with `coywolfPage()` from `@coywolf/emdash/page`, and Schema & Social takes the credited bylines (`entry.data.bylines`) and the entry's blocks (for review schema) from it instead of reading them again: two to five fewer queries per page. It's only used when `entry.data.id` is the page's `content.id`. `bylines` (just the credits) works too.
 
 ```astro
 ---
+import { coywolfPage } from "@coywolf/emdash/page";
+
 const { entry } = await getEmDashEntry("posts", slug);
-const page = { ...createPublicPageContext({ Astro, kind: "content", content: { collection: "posts", id: entry.data.id, slug: entry.id }, /* … */ }), coywolf: { entry } };
+const page = coywolfPage(createPublicPageContext({ Astro, kind: "content", content: { collection: "posts", id: entry.data.id, slug: entry.id }, /* … */ }), { entry });
 ---
 <EmDashHead page={page} />
 ```
+
+### Passing data from the theme
+
+`coywolfPage(page, data)` takes the page context and what the theme passes: `entry`, `bylines`, `videos` (see [Videos in the graph](#videos-in-the-graph)) and `reviews` (see [Reviews](reviews.md#review-schema)). Call it once per page, in the layout that renders `<EmDashHead>`, with all of them. A later call in the same request replaces the data, and a call with no data clears it.
+
+It records the data for the request, and the pack's hooks read it from there. Since EmDash 1.8.0, plugin hooks get a copy of the page context with only EmDash's own fields, so a `coywolf` key a theme adds to the page context itself (`{ ...createPublicPageContext(…), coywolf: { entry } }`, the way before 0.58.0) only works on EmDash below 1.8.0. `coywolfPage()` also adds that key to the page it returns, so it works on both.
 
 ## Notes
 
@@ -69,13 +77,15 @@ A ProfilePage also gets `dateCreated` (the entry's publish date) next to `dateMo
 
 ## Videos in the graph
 
-With the graph on, embedded videos are VideoObject nodes inside it, linked from the Article (or WebPage) as `video`: videos from the Videos module (when Video schema is on) and any a theme passes on the page context:
+With the graph on, embedded videos are VideoObject nodes inside it, linked from the Article (or WebPage) as `video`: videos from the Videos module (when Video schema is on) and any a theme passes with `coywolfPage()` (see [Passing data from the theme](#passing-data-from-the-theme)):
 
 ```astro
 ---
-const page = { ...createPublicPageContext({ /* … */ }), coywolf: { videos: [
+import { coywolfPage } from "@coywolf/emdash/page";
+
+const page = coywolfPage(createPublicPageContext({ /* … */ }), { videos: [
 	{ name, description, thumbnailUrl, embedUrl, contentUrl, uploadDate, duration: "PT18S" },
-] } };
+] });
 ---
 <EmDashHead page={page} />
 ```

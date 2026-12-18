@@ -13,6 +13,7 @@ import { getManyBatched } from "../core/storage.js";
 import { FORMATS, cdnOriginalUrl, imageCdn, mediaFile, parseCdnUrl, parseImagePath } from "../images/lib.js";
 import { loadStoragePublicUrl, refreshMediaHost } from "../images/settings.js";
 import { siteName } from "../core/site.js";
+import { themePageData } from "../page.js";
 import type { PageMetadataContribution, PluginContext, PublicPageContext } from "emdash";
 import { PluginRouteError, definePluginRoute } from "emdash";
 import { z } from "zod";
@@ -556,15 +557,17 @@ type EntryBylines = Awaited<ReturnType<NonNullable<PluginContext["bylines"]>["ge
 type Credit = EntryBylines[number]["bylines"][number];
 
 /**
- * What the theme already loaded for the page's entry and passes through the
- * page context, so the pack doesn't read it again:
- * - `page.coywolf.entry`: the entry from getEmDashEntry() (its `data` has
- *   the fields and, hydrated by EmDash, `bylines`);
- * - `page.coywolf.bylines`: just the credits (entry.data.bylines).
+ * What the theme already loaded for the page's entry and hands over with
+ * coywolfPage() (`@coywolf/emdash/page`; recorded for the request, or on the
+ * page context as `page.coywolf` below EmDash 1.8.0), so the pack doesn't
+ * read it again:
+ * - `entry`: the entry from getEmDashEntry() (its `data` has the fields and,
+ *   hydrated by EmDash, `bylines`);
+ * - `bylines`: just the credits (entry.data.bylines).
  * An entry whose data.id isn't the page's content id is ignored.
  */
 export function themedEntry(page: PublicPageContext): { data?: Record<string, unknown>; bylines?: Credit[] } {
-	const coywolf = (page as PublicPageContext & { coywolf?: { entry?: unknown; bylines?: unknown } }).coywolf;
+	const coywolf = themePageData(page);
 	if (!coywolf || !page.content) return {};
 	const entry = coywolf.entry as { data?: unknown } | undefined;
 	const data = entry?.data && typeof entry.data === "object" ? (entry.data as Record<string, unknown>) : undefined;
@@ -659,7 +662,7 @@ async function pageVideosStep(ctx: PluginContext, page: PublicPageContext, origi
 			const [{ entryVideoObjects }, embedDoc] = await Promise.all([import("../videos/module.js"), embeds]);
 			videos.push(...(await entryVideoObjects(ctx as never, page, embeds ? (embedDoc as never) : undefined)));
 		}
-		const themed = (page as PublicPageContext & { coywolf?: { videos?: unknown } }).coywolf?.videos;
+		const themed = themePageData(page)?.videos;
 		if (Array.isArray(themed)) for (const v of themed.slice(0, 50)) {
 			const node = themeVideoNode(v, origin);
 			if (node) videos.push(node);
@@ -873,9 +876,9 @@ export async function schemaContributions(
 			imageRead,
 			(doc("schemaEntries") ?? null) as Promise<EntryOverride | null> | null,
 			typeof logoUrl === "string" ? lookupMedia(options, logoUrl, site.origin) : null,
-			// Videos: from the Videos module, and any the theme passes as page.coywolf.videos.
+			// Videos: from the Videos module, and any the theme passes with coywolfPage() (see themePageData).
 			pageVideosStep(ctx, page, site.origin, on, doc("videosEmbeds")),
-			// Reviews: coywolf-review blocks in the entry, and any the theme passes as page.coywolf.reviews.
+			// Reviews: coywolf-review blocks in the entry, and any the theme passes with coywolfPage().
 			reviews
 				? reviews.then(({ pageReviewsStep }) =>
 						pageReviewsStep(ctx, page, site.origin, themed.data ?? (entryRead ? () => entryRead.then((d) => d.data) : undefined)),

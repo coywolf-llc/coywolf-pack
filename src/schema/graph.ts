@@ -739,7 +739,7 @@ export function ogLocale(locale: string | null | undefined): string | null {
 
 // ── Videos ───────────────────────────────────────────────────────
 
-/** A video a theme passes in the page context (`page.coywolf.videos`). */
+/** A video a theme passes with coywolfPage() (`videos`; `page.coywolf.videos` below EmDash 1.8.0). */
 export interface ThemeVideo {
 	name?: string;
 	description?: string;

@@ -52,7 +52,7 @@ Put overrides in **Custom CSS** on the Reviews page. It's added after the built-
 
 ## Review schema
 
-With Schema & Social's graph on, each review joins the page's `@graph` like videos do. The reviews come from the entry's `coywolf-review` blocks (any Portable Text field), followed by any the theme passes as `page.coywolf.reviews`, de-duplicated by item type and name, up to 20.
+With Schema & Social's graph on, each review joins the page's `@graph` like videos do. The reviews come from the entry's `coywolf-review` blocks (any Portable Text field), followed by any the theme passes as `reviews` with `coywolfPage()` (see [Passing data from the theme](schema.md#passing-data-from-the-theme)), de-duplicated by item type and name, up to 20.
 
 - **Products** become a top-level `Product` (`<page>#review-N-item`, with name, `brand` as a `Brand`, url and image). The `Review` (`<page>#review-N`) is nested in it as `review`. Google reads pros and cons (`positiveNotes` / `negativeNotes`, each an `ItemList` of `ListItem`s with position and name) only from a Review nested in a Product, and a nested review needs no `itemReviewed`.
 - **Other types** become a top-level `Review` with the item in `itemReviewed`. That's the shape Google's review-snippet docs show, and it avoids validating, say, an Event or SoftwareApplication as its own rich result.
@@ -74,12 +74,14 @@ import { Review, reviewFromAttrs } from "@coywolf/emdash/astro";
 <Review attrs={markerAttrs} />   <!-- or <Review {...markerAttrs} /> -->
 ```
 
-and pass the same reviews to the page context for schema:
+and pass the same reviews with `coywolfPage()` for schema:
 
 ```astro
 ---
+import { coywolfPage } from "@coywolf/emdash/page";
+
 const reviews = reviewMarkers(post.data.content).map(reviewFromAttrs); // your marker parser
-const page = { ...createPublicPageContext({ /* … */ }), coywolf: { videos, reviews } };
+const page = coywolfPage(createPublicPageContext({ /* … */ }), { videos, reviews });
 ---
 <EmDashHead page={page} />
 ```

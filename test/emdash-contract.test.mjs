@@ -1073,14 +1073,54 @@ test("page:metadata: EmDash accepts the pack's contributions, and the pack's pri
 		else if (c.kind === "property") assert.deepEqual(resolved.properties.find((p) => p.property === c.property), { property: c.property, content: c.content });
 		else if (c.kind !== "jsonld") assert.fail(`a contribution kind the test doesn't know: ${c.kind}`);
 	}
-	// EmDashHead ships as source (the site's build compiles it): plugin contributions go first, and the page the hooks
-	// get keeps the theme's extra keys (coywolf.entry, coywolf.videos…), since the SEO panel overlay spreads it.
+	// EmDashHead ships as source (the site's build compiles it): plugin contributions go first.
 	const head = readFileSync(join(emdashDir, "src/components/EmDashHead.astro"), "utf8");
 	assert.match(head, /runtime\.collectPageMetadata\(resolvedPage\)/);
 	// 1.5.0 puts the staging noindex first (only while staging), so a staging site stays noindex whatever the pack says.
 	assert.match(head, /\[\s*(?:\.\.\.stagingContributions,\s*)?\.\.\.pluginContributions,\s*\.\.\.siteContributions,\s*\.\.\.baseContributions,/);
-	const overlay = functionSource(readFileSync(join(emdashDir, "src/page/seo-contributions.ts"), "utf8"), "applySeoPanelToPageContext");
-	assert.match(overlay, /return \{\s*\.\.\.page,/, overlay);
+});
+
+test("page:metadata: what a theme passes with coywolfPage() reaches the pack's hook in the same request (src/page.ts)", async () => {
+	// EmDash 1.8.0 (emdash#5364) hands each hook a copy of the page with only its declared fields, so a theme's
+	// `coywolf` key on the page context no longer reaches the hook. coywolfPage() also records the data in EmDash's
+	// request context, which the layout and the page hooks share; themePageData() reads it from there.
+	const { createHookPipeline, definePlugin, runWithContext } = await import("emdash");
+	const { createPublicPageContext } = await import("emdash/page");
+	const { coywolfPage, themePageData } = await import("../src/page.ts");
+	const seen = [];
+	const pack = definePlugin({
+		id: PLUGIN_ID,
+		version: "0.0.0",
+		hooks: { "page:metadata": { handler: async (event) => void seen.push({ data: themePageData(event.page), own: event.page.coywolf }) } },
+	});
+	const pipeline = createHookPipeline([pack], { db });
+	const data = {
+		entry: { id: "my-post", data: { id: "e1", bylines: [] } },
+		videos: [{ name: "A video", contentUrl: "https://cdn.example/v.mp4", uploadDate: "2026-01-01" }],
+		reviews: [{ itemName: "Trail camera", itemType: "Product", rating: 4 }],
+	};
+	await runWithContext({ db }, async () => {
+		const page = coywolfPage(
+			createPublicPageContext({
+				url: "https://example.com/my-post/",
+				locale: "en-US",
+				kind: "content",
+				pageType: "article",
+				title: "My Post | Example",
+				content: { collection: "posts", id: "e1", slug: "my-post" },
+				siteName: "Example",
+			}),
+			data,
+		);
+		await pipeline.runPageMetadata({ page });
+	});
+	assert.equal(seen.length, 1, "the pack's page:metadata hook didn't run");
+	assert.deepEqual(seen[0].data, data, "the theme's page data doesn't reach the pack's page:metadata hook");
+	// Which way it got there depends on the EmDash version: below 1.8.0 the hook's page keeps the theme's extra keys;
+	// from 1.8.0 on it's a projected copy without them, and only the request's record carries the data.
+	const [major, minor] = emdashVersion.split(".").map(Number);
+	if (major > 1 || (major === 1 && minor >= 8)) assert.equal(seen[0].own, undefined, `EmDash ${emdashVersion} passes a page's extra keys to hooks again`);
+	else assert.deepEqual(seen[0].own, data);
 });
 
 // ── Admin patches ──────────────────────────────────────────────
