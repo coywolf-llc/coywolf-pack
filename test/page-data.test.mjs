@@ -1,8 +1,7 @@
 // Run: node --test test/page-data.test.mjs
 // coywolfPage() / themePageData() (`@coywolf/emdash/page`): a theme's page data
 // is recorded for the request, so the pack's page:metadata hook gets it even
-// when EmDash (1.8.0 and later) hands hooks a copy of the page without the
-// theme's `coywolf` key.
+// though EmDash hands hooks a copy of the page without the theme's `coywolf` key.
 import "./ts-resolve.mjs";
 import assert from "node:assert/strict";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -27,10 +26,10 @@ async function inRequest(fn, store = {}) {
 const page = () => ({ url: "https://ex.com/post/", path: "/post/", kind: "content", content: { collection: "posts", id: "e1", slug: "post" } });
 const data = { entry: { data: { id: "e1" } }, videos: [{ name: "A video" }], reviews: [{ itemName: "Thing", rating: 4 }] };
 
-test("inside a request, the recorded data reaches a page without the coywolf key (as EmDash 1.8.0 passes it)", async () => {
+test("inside a request, the recorded data reaches a page without the coywolf key (as EmDash passes it)", async () => {
 	await inRequest(async () => {
 		const themed = coywolfPage(page(), data);
-		assert.deepEqual(themed.coywolf, data, "the page context still carries it, for EmDash below 1.8.0");
+		assert.deepEqual(themed.coywolf, data, "the page it returns still carries it, for readers outside a request");
 		const projected = page(); // a copy without `coywolf`
 		assert.equal("coywolf" in projected, false);
 		assert.equal(themePageData(projected), data);

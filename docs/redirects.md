@@ -2,14 +2,14 @@
 
 [Coywolf Pack documentation](README.md) · [Getting started](../README.md#getting-started)
 
-EmDash's built-in Redirects (**Manage → Redirects**) handle site-relative page redirects. Redirect Manager (**SEO → Redirect Manager** in the sidebar) covers what they can't, and leaves the rest to EmDash. Off on new sites, like every module (sites set up before 0.36.0 keep it on); turn it on on the **Features** page (**Coywolf Pack → Features** in the sidebar). Compared with EmDash 1.3:
+EmDash's built-in Redirects (**Manage → Redirects**) handle site-relative page redirects. Redirect Manager (**SEO → Redirect Manager** in the sidebar) covers what they can't, and leaves the rest to EmDash. Off on new sites, like every module (sites set up before 0.36.0 keep it on); turn it on on the **Features** page (**Coywolf Pack → Features** in the sidebar). Compared with EmDash 1.8:
 
 | | EmDash Redirects | Redirect Manager |
 |---|---|---|
 | External destinations (affiliate links such as `/visit/partner`, articles that moved to another site) | No: destinations must be site paths | Yes |
-| File paths (old WordPress `/wp-content/uploads/` image URLs, `/file.pdf`) | No: its middleware skips any path with a file extension | Yes |
+| File paths (old WordPress `/wp-content/uploads/` image URLs, `/file.pdf`) | Exact rules only: its patterns skip any path with a file extension | Yes |
 | Patterns | Whole-segment placeholders only (`/old/[slug]`, `/docs/[...rest]`) | Regular expressions with `$1`–`$9` substitution |
-| Query strings | Dropped | Passed on to the destination (unless it has its own), before any `#anchor`: `/pricing/?x=1` → `/?x=1#pricing` |
+| Query strings | Passed on to the destination (unless it has its own; a destination ending in `?` drops them), before any `#anchor` (since EmDash 1.8.0) | Passed on to the destination (unless it has its own), before any `#anchor`: `/pricing/?x=1` → `/?x=1#pricing` |
 | Bulk import and export | No (only seed files and full-site transfers) | Paste or upload JSON, CSV or TSV (a Coywolf SEO export from WordPress works as is); export as CSV or JSON |
 | URL tester | No | Yes |
 | Notes | A group label | A note per rule |
@@ -72,7 +72,7 @@ With [Child Pages](child-pages.md) on, a page that moves takes the pages below i
 - **How it knows the old URL.** Each published entry's URL is remembered in plugin storage: recorded from the live row before a save, and after every save or publish. An entry that hasn't been saved since the feature was turned on is recorded at its first save, before anything changes.
 - **No chains or loops.** Renaming A → B → C points the A rule at C. Renaming back to A deletes the A → B rule, which would otherwise shadow the live page.
 - **Hand-made rules win.** If a rule someone made already answers the old URL, it's left as is (and logged). Only rules noted `Slug change:` are ever edited or deleted.
-- **Limits.** Translations are skipped (they can share a slug with the default-language entry, so a rule could shadow it); only default-language entries get rules. Recording happens in `content:beforeSave`, which EmDash runs only when a save carries content fields, and within a 1.5-second budget (EmDash fails a save whose beforeSave hook times out), so a slug-only API update to an entry never saved since the feature was turned on isn't caught. A category changed through EmDash's separate terms endpoint fires no content hook; its redirect is made at the entry's next save or publish.
+- **Limits.** Translations are skipped (they can share a slug with the default-language entry, so a rule could shadow it); only default-language entries get rules. Recording happens in `content:beforeSave`, which EmDash runs only when a save carries content fields or a new slug, and within a 1.5-second budget (EmDash fails a save whose beforeSave hook times out). In a collection with drafts, a new slug waits in the draft until the publish (EmDash 1.8.0+), and the redirect is made then. A category changed through EmDash's separate terms endpoint fires no content hook; its redirect is made at the entry's next save or publish.
 - **A URL that's live again is freed.** When an entry is published at a URL that a slug-change rule redirects (another entry took the old slug, or this one moved back), that rule is deleted.
 - **Replaces EmDash's own.** EmDash writes a pattern-based redirect for the same change (its Redirects, group "Auto: slug change"). Without a URL pattern its paths don't exist (`/posts/<slug>`); for a nested page it writes a top-level `/<old>` that can hijack a real page there; and its middleware answers before the pack's, without the trailing slash. When the pack makes its rule, it deletes EmDash's auto row for the same change (source ending in the old slug, destination ending in the new one) through EmDash's redirects API (`ctx.redirects`, so the module declares the `redirects:write` capability), which takes EmDash's redirect write lock and updates the redirects its middleware serves. A row someone edited in the meantime is left alone. EmDash's in-memory redirect cache may serve the deleted row for a short while in other isolates.
 

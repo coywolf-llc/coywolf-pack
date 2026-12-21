@@ -12,8 +12,8 @@
  * `coywolfPage()` records the data for the current request instead: EmDash
  * opens one request context (an AsyncLocalStorage store) for each page render,
  * and the layout's frontmatter and the page hooks run in the same one. It
- * still adds the `coywolf` key too, for EmDash below 1.8.0 and for code that
- * runs outside a request.
+ * still adds the `coywolf` key to the page it returns, for code that reads the
+ * page outside a request (tests, direct callers).
  *
  * Keep this file light: it may import only `./core/request-memo.js` and
  * types. Themes import it from their layouts, so nothing here may reach
@@ -78,8 +78,8 @@ export function coywolfPage<T extends object>(page: T, data?: CoywolfPageData | 
 
 /**
  * For the pack's own modules: the data the theme recorded for the current
- * request, else `page.coywolf` (EmDash below 1.8.0, tests, admin previews),
- * else undefined.
+ * request, else `page.coywolf` (outside a request: tests, admin previews,
+ * direct callers), else undefined.
  */
 export function themePageData(page: unknown): CoywolfPageData | undefined {
 	const store = requestStore();

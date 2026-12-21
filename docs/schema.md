@@ -50,7 +50,7 @@ const page = coywolfPage(createPublicPageContext({ Astro, kind: "content", conte
 
 `coywolfPage(page, data)` takes the page context and what the theme passes: `entry`, `bylines`, `videos` (see [Videos in the graph](#videos-in-the-graph)) and `reviews` (see [Reviews](reviews.md#review-schema)). Call it once per page, in the layout that renders `<EmDashHead>`, with all of them. A later call in the same request replaces the data, and a call with no data clears it.
 
-It records the data for the request, and the pack's hooks read it from there. Since EmDash 1.8.0, plugin hooks get a copy of the page context with only EmDash's own fields, so a `coywolf` key a theme adds to the page context itself (`{ ...createPublicPageContext(…), coywolf: { entry } }`, the way before 0.58.0) only works on EmDash below 1.8.0. `coywolfPage()` also adds that key to the page it returns, so it works on both.
+It records the data for the request, and the pack's hooks read it from there. Since EmDash 1.8.0, plugin hooks get a copy of the page context with only EmDash's own fields, so a `coywolf` key a theme adds to the page context itself (`{ ...createPublicPageContext(…), coywolf: { entry } }`, the way before 0.58.0) never reaches them: use `coywolfPage()`. It also adds that key to the page it returns, for code that reads the page outside a request.
 
 ## Notes
 

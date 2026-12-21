@@ -3,7 +3,7 @@
 // Child Pages under failure and through the pack's real hooks (src/childPages/pack.ts composed by
 // src/core/compose.ts, with Redirect Manager's Slug changes after it): reads that fail never give flat
 // URLs, redirects that would loop with a rule someone else made, the per-change cap draining, translations,
-// cache purges, a missing snapshot, Re-check, the publish guard's message, and a slug-only save.
+// cache purges, a missing snapshot, Re-check, the publish guard's message, and saves of published pages.
 import "./ts-resolve.mjs";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -756,7 +756,7 @@ test("afterPublish, afterUnpublish, afterDelete and afterRestore through the com
 	}
 });
 
-test("afterSave through the composed hooks: a draft's save does nothing; a slug-only save of a published page with pending edits moves the pages below it", async () => {
+test("afterSave through the composed hooks: a draft's save does nothing; a published page's save waits with its draft; without drafts it settles", async () => {
 	configureContentUrls({ urls: { pages: "/{pagepath}/" } });
 	const s = site(SITE, { modules: ["childPages"] });
 	const version = () => s.ctx.state.settings.get("childPagesVersion");
@@ -778,30 +778,10 @@ test("afterSave through the composed hooks: a draft's save does nothing; a slug-
 		assert.deepEqual(kvWrites, []);
 		assert.deepEqual(rules(s.d1), []);
 
-		// The REST API changes only the slug (no data, no references): EmDash writes it to the live row, pending edits or not.
-		s.d1.raw.exec("UPDATE ec_pages SET slug = 'tools' WHERE id = 'a'");
-		await s.call("content:afterSave", s.event("a"));
-		assert.deepEqual(rules(s.d1), [
-			["/apps/coywolf-pack", "/tools/coywolf-pack/"],
-			["/apps/coywolf-pack/docs", "/tools/coywolf-pack/docs/"],
-		]);
-		assert.notEqual(version(), v1, "the URL version moves");
-		assert.equal(status(s.ctx).changes[0].reason, "A page's slug changed");
-		assert.deepEqual(status(s.ctx).changes[0].page, { title: "Coywolf apps", url: "/tools/" });
-		// The same for a nested page (the page itself is Slug changes').
-		s.d1.raw.exec("UPDATE ec_pages SET slug = 'pack' WHERE id = 'p'");
-		await s.call("content:afterSave", s.event("p"));
-		assert.deepEqual(rules(s.d1).find(([from]) => from === "/tools/coywolf-pack/docs"), ["/tools/coywolf-pack/docs", "/tools/pack/docs/"]);
-		// A top-level page with nothing under it: its slug moves no other page.
-		const v2 = version();
-		s.d1.raw.exec("UPDATE ec_pages SET slug = 'about-us' WHERE id = 'x'");
-		await s.call("content:afterSave", s.event("x"));
-		assert.equal(version(), v2);
-
 		// A collection without drafts saves everything live: every save of a published page settles.
 		s.d1.raw.exec("UPDATE ec_pages SET draft_revision_id = NULL WHERE id = 'x'");
 		await s.call("content:afterSave", s.event("x"));
-		assert.notEqual(version(), v2);
+		assert.notEqual(version(), v1, "the URL version moves");
 	} finally {
 		s.close();
 	}

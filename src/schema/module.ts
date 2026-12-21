@@ -559,7 +559,7 @@ type Credit = EntryBylines[number]["bylines"][number];
 /**
  * What the theme already loaded for the page's entry and hands over with
  * coywolfPage() (`@coywolf/emdash/page`; recorded for the request, or on the
- * page context as `page.coywolf` below EmDash 1.8.0), so the pack doesn't
+ * page context as `page.coywolf` outside one), so the pack doesn't
  * read it again:
  * - `entry`: the entry from getEmDashEntry() (its `data` has the fields and,
  *   hydrated by EmDash, `bylines`);

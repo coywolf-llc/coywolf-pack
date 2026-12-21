@@ -66,8 +66,7 @@ const LISTED = 50;
 /**
  * The URLs last seen per collection: `paths` is entry id → URL for published default-locale entries whose
  * URL differs from their URL with no parent page, plus the old URL of every move that got no redirect yet
- * (over MAX_MOVES, or a loop with a rule someone else made), so the next settle makes it. `slugs` is the slug
- * of each entry in `paths` or with a page under it: a save that changes one of those moves pages (afterSave).
+ * (over MAX_MOVES, or a loop with a rule someone else made), so the next settle makes it.
  */
 const snapshotKey = (collection: string) => `state:childPages:paths:${collection}`;
 /** The recent changes and what's still open, for the Child Pages page. */
@@ -75,7 +74,6 @@ const STATUS_KEY = "state:childPages:status";
 
 interface Snapshot {
 	paths: Record<string, string>;
-	slugs?: Record<string, string>;
 	at: string;
 	/** Left by turning the switch off: only the moves that got no redirect (their old, nested URLs). */
 	off?: boolean;
@@ -202,7 +200,6 @@ const publishedEntries = (tree: PageTreeData) =>
  */
 function snapshotOf(current: CollectionTree, base: Map<string, string | null>, keep: ReadonlyMap<string, string> = new Map()): Snapshot {
 	const paths: Record<string, string> = {};
-	const slugs: Record<string, string> = {};
 	const { tree } = current;
 	for (const node of tree.nodes.values()) {
 		if (!tracked(tree, node)) continue;
@@ -210,11 +207,8 @@ function snapshotOf(current: CollectionTree, base: Map<string, string | null>, k
 		const kept = keep.get(node.id);
 		if (kept) paths[node.id] = kept;
 		else if (url && url !== base.get(node.id)) paths[node.id] = url;
-		if (node.id in paths) slugs[node.id] = node.slug as string;
-		const parent = node.effectiveParentId ? tree.nodes.get(node.effectiveParentId) : undefined;
-		if (parent?.slug) slugs[parent.id] = parent.slug;
 	}
-	return { paths, slugs, at: new Date().toISOString() };
+	return { paths, at: new Date().toISOString() };
 }
 
 const titleOf = (node: PageNode | undefined) => node?.title?.trim() || node?.slug || node?.id || "";
@@ -1074,20 +1068,13 @@ export function childPagesPack(): PackModule {
 			"content:afterDelete": (event: { id: string; collection: string; permanent: boolean }, ctx: PluginContext) =>
 				changed(ctx, event.collection, event.id, event.permanent ? "A page was deleted" : "A page was moved to the trash"),
 			"content:afterRestore": (event: { content: Record<string, unknown>; collection: string }, ctx: PluginContext) => changed(ctx, event.collection, contentId(event.content), "A page was restored", contentTitle(event.content)),
-			// A save of a published page can move pages without a publish:
-			// - a collection without drafts saves its fields, the parent included, at once (no draft revision);
-			// - with drafts, edits wait in a draft revision, but EmDash still writes a new slug to the live row when
-			//   the request has neither `data` nor `references` (a slug-only PUT), pending edits or not. The
-			//   snapshot knows the slug of every page that's nested or has pages under it: a different one settles.
+			// A save of a published page moves pages without a publish only in a collection without drafts, which saves
+			// its fields, the parent included, at once (no draft revision). With drafts, a save waits in the draft
+			// revision, a new slug too (EmDash 1.8.0+), and the publish settles it.
 			"content:afterSave": async (event: { content: Record<string, unknown>; collection: string }, ctx: PluginContext) => {
 				const content = event.content;
-				if (content?.status !== "published") return;
-				const id = contentId(content);
-				if (!content.draftRevisionId) return changed(ctx, event.collection, id, "A page was saved", contentTitle(content));
-				if (!id || typeof content.slug !== "string" || !COLLECTION_SLUG.test(event.collection)) return;
-				const known = (await ctx.kv.get<Snapshot>(snapshotKey(event.collection)).catch(() => null))?.slugs?.[id];
-				if (known === undefined || known === content.slug) return;
-				await changed(ctx, event.collection, id, "A page's slug changed", contentTitle(content));
+				if (content?.status !== "published" || content.draftRevisionId) return;
+				await changed(ctx, event.collection, contentId(content), "A page was saved", contentTitle(content));
 			},
 		},
 		// Runs for every save of the switches: only this module's switch matters.

@@ -141,7 +141,7 @@ export function aiPack(options: AiOptions = {}): PackModule {
 	 * stays as it is: nothing is promoted, forgotten or settled, and a job the save queues takes what the click paid
 	 * for from the staged row itself (analyzeEntry in src/ai/worker.ts).
 	 * - A collection with revisions: always. Its text goes live only by a publish, so a save that gets here changed
-	 *   something else (the SEO panel; in EmDash 1.6 a new slug waits in the draft too).
+	 *   something else (the SEO panel; a new slug waits in the draft too).
 	 * - Without revisions a save is the publish. Only one of the text a click analyzed that still lacks its patch
 	 *   waits: the staged analysis is for the patch's text too, or the links planned for this text aren't in it.
 	 */

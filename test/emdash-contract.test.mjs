@@ -1076,8 +1076,8 @@ test("page:metadata: EmDash accepts the pack's contributions, and the pack's pri
 	// EmDashHead ships as source (the site's build compiles it): plugin contributions go first.
 	const head = readFileSync(join(emdashDir, "src/components/EmDashHead.astro"), "utf8");
 	assert.match(head, /runtime\.collectPageMetadata\(resolvedPage\)/);
-	// 1.5.0 puts the staging noindex first (only while staging), so a staging site stays noindex whatever the pack says.
-	assert.match(head, /\[\s*(?:\.\.\.stagingContributions,\s*)?\.\.\.pluginContributions,\s*\.\.\.siteContributions,\s*\.\.\.baseContributions,/);
+	// The staging noindex comes first (only while staging), so a staging site stays noindex whatever the pack says.
+	assert.match(head, /\[\s*\.\.\.stagingContributions,\s*\.\.\.pluginContributions,\s*\.\.\.siteContributions,\s*\.\.\.baseContributions,/);
 });
 
 test("page:metadata: what a theme passes with coywolfPage() reaches the pack's hook in the same request (src/page.ts)", async () => {
@@ -1116,11 +1116,8 @@ test("page:metadata: what a theme passes with coywolfPage() reaches the pack's h
 	});
 	assert.equal(seen.length, 1, "the pack's page:metadata hook didn't run");
 	assert.deepEqual(seen[0].data, data, "the theme's page data doesn't reach the pack's page:metadata hook");
-	// Which way it got there depends on the EmDash version: below 1.8.0 the hook's page keeps the theme's extra keys;
-	// from 1.8.0 on it's a projected copy without them, and only the request's record carries the data.
-	const [major, minor] = emdashVersion.split(".").map(Number);
-	if (major > 1 || (major === 1 && minor >= 8)) assert.equal(seen[0].own, undefined, `EmDash ${emdashVersion} passes a page's extra keys to hooks again`);
-	else assert.deepEqual(seen[0].own, data);
+	// The hook's page is a projected copy without the theme's extra keys: only the request's record carries the data.
+	assert.equal(seen[0].own, undefined, `EmDash ${emdashVersion} passes a page's extra keys to hooks again`);
 });
 
 // ── Admin patches ──────────────────────────────────────────────
@@ -1194,8 +1191,8 @@ test("replacing a media file: EmDash runs media:afterUpload with the item's id a
 	const runtime = [...emdashDist.values()].find((src) => src.includes("async handleMediaReplaceMetadata("));
 	assert.ok(runtime, `EmDash ${emdashVersion} has no handleMediaReplaceMetadata`);
 	const replace = methodSource(runtime, "handleMediaReplaceMetadata");
-	// EmDash 1.8.0 also passes who replaced it (the hook's optional `actor`); the item is still the first argument.
-	const fires = /this\.hooks\.hasHooks\("media:afterUpload"\)[\s\S]*?id: item\.id,[\s\S]*?mimeType: item\.mimeType,[\s\S]*?this\.runMediaAfterUploadHook\(mediaItem(?:, actor)?\)/.test(replace);
+	// It also passes who replaced it (the hook's optional `actor`); the item is still the first argument.
+	const fires = /this\.hooks\.hasHooks\("media:afterUpload"\)[\s\S]*?id: item\.id,[\s\S]*?mimeType: item\.mimeType,[\s\S]*?this\.runMediaAfterUploadHook\(mediaItem, actor\)/.test(replace);
 	assert.ok(fires, `EmDash ${emdashVersion} no longer runs media:afterUpload after a replaced file: update the replace notes in src/images/pack.ts, docs/images.md and docs/ai.md`);
 });
 
@@ -1309,25 +1306,25 @@ test("sign-in email limits: the pack counts in EmDash's _emdash_rate_limits the 
 test("trash prompt: the admin's content calls go through the global fetch, with the URL and method the prompt watches", async () => {
 	const { removalFromRequest } = await import("../src/admin/trash-prompt-core.ts");
 	// src/admin/trash-prompt-core.ts wraps window.fetch: the admin must look fetch up when it calls, not keep its own
-	// reference, and pass the request's URL and init (its method) on. EmDash 1.8.0's apiFetch hands both to
-	// sendApiRequest (adding redirect: "error"), which makes the call.
+	// reference, and pass the request's URL and init (its method) on. apiFetch hands both to sendApiRequest (adding
+	// redirect: "error"), which makes the call.
 	const apiFetch = functionSource(admin, "apiFetch");
 	const handOff = apiFetch.match(/^function apiFetch\((\w+), (\w+)\) \{\s*return (\w+)\(String\(\1\), \{\s*\.\.\.\2,/);
-	const caller = handOff ? functionSource(admin, handOff[3]) : apiFetch;
+	assert.ok(handOff, `EmDash's apiFetch no longer hands the request's URL and init to one function:\n${apiFetch}`);
+	const caller = functionSource(admin, handOff[3]);
 	const [, url, init] = caller.match(/^function \w+\((\w+), (\w+)\)/) ?? [];
 	assert.ok(
 		url && new RegExp(String.raw`(?<![\w$.])fetch\(${url}, \{\s*\.\.\.${init},`).test(caller),
-		`EmDash's apiFetch no longer calls the global fetch with the request's URL and init:\n${apiFetch}${handOff ? `\n${caller}` : ""}`,
+		`EmDash's apiFetch no longer calls the global fetch with the request's URL and init:\n${apiFetch}\n${caller}`,
 	);
-	assert.match(admin, /const API_BASE = "\/_emdash\/api";/);
-	// EmDash 1.8.0 builds the path with apiPath (each value one percent-encoded segment: removalFromRequest decodes them)
-	// from API_BASE_PATH, and adds the locale with withQuery.
+	// The path is built with apiPath (each value one percent-encoded segment: removalFromRequest decodes them) from
+	// API_BASE_PATH, and the locale is added with withQuery.
+	assert.match(admin, /const API_BASE_PATH = apiPath`\/_emdash\/api`;/);
 	const del = functionSource(admin, "deleteContent");
-	assert.match(del, /apiFetch\((?:withQuery\(apiPath)?`\$\{API_BASE(?:_PATH)?\}\/content\/\$\{collection\}\/\$\{id\}(?:`|\$\{params)/, del);
+	assert.match(del, /apiFetch\(withQuery\(apiPath`\$\{API_BASE_PATH\}\/content\/\$\{collection\}\/\$\{id\}`, params\)/, del);
 	assert.match(del, /method: "DELETE"/, del);
 	const unpublish = functionSource(admin, "unpublishContent");
-	assert.match(unpublish, /apiFetch\((?:withQuery\(apiPath)?`\$\{API_BASE(?:_PATH)?\}\/content\/\$\{collection\}\/\$\{id\}\/unpublish(?:`|\$\{params)/, unpublish);
-	if (/API_BASE_PATH/.test(del + unpublish)) assert.match(admin, /const API_BASE_PATH = apiPath`\/_emdash\/api`;/);
+	assert.match(unpublish, /apiFetch\(withQuery\(apiPath`\$\{API_BASE_PATH\}\/content\/\$\{collection\}\/\$\{id\}\/unpublish`, params\)/, unpublish);
 	assert.match(unpublish, /method: "POST"/, unpublish);
 	// What those calls look like, with the locale query EmDash adds.
 	assert.deepEqual(removalFromRequest("DELETE", "/_emdash/api/content/posts/01JABC?locale=en"), { id: "posts:01JABC", reason: "deleted" });
@@ -1348,8 +1345,8 @@ test("EmDash's settings POST body has SEO at its top level, and staging there on
 
 test("Settings page: the route, the form id and Kumo's Input for each secret field (src/core/settings-enhance.ts)", () => {
 	assert.match(admin, /basepath: "\/_emdash\/admin"/);
-	// 1.5.0 wraps the page in RequireAdmin (admins only, as the pack's settings already are).
-	assert.match(admin, /path: "\/plugins-manager\/\$pluginId\/settings",\s*component: (?:PluginSettingsPage|\(\) => \/\* @__PURE__ \*\/ jsx\(RequireAdmin, \{ children: \/\* @__PURE__ \*\/ jsx\(PluginSettingsPage, \{\}\) \}\))(?![\w$])/);
+	// The page is wrapped in RequireAdmin (admins only, as the pack's settings already are).
+	assert.match(admin, /path: "\/plugins-manager\/\$pluginId\/settings",\s*component: \(\) => \/\* @__PURE__ \*\/ jsx\(RequireAdmin, \{ children: \/\* @__PURE__ \*\/ jsx\(PluginSettingsPage, \{\}\) \}\)(?![\w$])/);
 	const page = functionSource(admin, "PluginSettings");
 	assert.match(page, /jsxs?\("form", \{\s*id: "plugin-settings-form"/, "the settings form no longer has id plugin-settings-form");
 	const field = functionSource(admin, "SettingFieldInput");
@@ -1555,12 +1552,10 @@ test("refreshing the manifest keeps a plugin page mounted and scrolled (src/admi
 	// The admin layout swaps the page for its loading screen only before the first manifest (isLoading), not on a refetch.
 	const layout = functionSource(admin, "RootComponent");
 	assert.match(layout, /const \{ data: manifest, isLoading, error \} = useQuery\(\{\s*queryKey: \["manifest"\],/);
-	// 1.5.0 also waits for the current user, on first load only (userSettled never goes back to false).
-	assert.match(layout, /if \(isLoading(?: \|\| !userSettled)?\) return \/\* @__PURE__ \*\/ jsx\(ConfigurationLoadingScreen, \{\}\);/);
-	if (layout.includes("userSettled")) {
-		assert.match(layout, /if \(!userSettled && !currentUser\.isLoading\) setUserSettled\(true\);/);
-		assert.doesNotMatch(layout, /setUserSettled\(false\)/, "the layout can go back to its loading screen after the first load: a refetch may remount the page");
-	}
+	// It also waits for the current user, on first load only (userSettled never goes back to false).
+	assert.match(layout, /if \(isLoading \|\| !userSettled\) return \/\* @__PURE__ \*\/ jsx\(ConfigurationLoadingScreen, \{\}\);/);
+	assert.match(layout, /if \(!userSettled && !currentUser\.isLoading\) setUserSettled\(true\);/);
+	assert.doesNotMatch(layout, /setUserSettled\(false\)/, "the layout can go back to its loading screen after the first load: a refetch may remount the page");
 	// A refetch that fails (after the admin's one retry) swaps the page for the error screen: the only case a refresh unmounts it.
 	assert.match(layout, /if \(error \|\| !manifest\) return \/\* @__PURE__ \*\/ jsx\(ErrorScreen, \{ error:/);
 	assert.match(admin, /new QueryClient\(\{ defaultOptions: \{ queries: \{\s*staleTime: [^,]+,\s*retry: 1\s*\} \} \}\)/);
@@ -1588,12 +1583,10 @@ test("entry editor panels and content-list columns: read from the plugin's admin
 	assert.match(panels, /pluginAdmins\[pluginId\]\?\.contentEditorPanels/);
 	assert.match(admin, /function appliesToCollection\$1\(pluginId, panel, collection\) \{[\s\S]{0,300}?return panel\.collections\(collection\);/);
 	assert.match(panels, /candidate\.minRole !== void 0 && userRole < candidate\.minRole/);
-	// 1.4.0 calls it from the editor; 1.5.0 through resolveEditorExtensionSections (the editor sidebar's sections), which
-	// passes the manifest's plugins on. Either way the memo re-runs when manifest.plugins changes.
-	if (admin.includes("function resolveEditorExtensionSections(")) {
-		assert.match(functionSource(admin, "resolveEditorExtensionSections"), /resolveContentEditorPanels\(pluginAdmins, collection, role, plugins\)/);
-		assert.match(admin, /resolveEditorExtensionSections\(pluginAdmins, manifest\?\.plugins, collection, currentUser\?\.role \?\? 0\) : \[\], \[[\s\S]{0,120}?manifest\?\.plugins,/);
-	} else assert.match(admin, /resolveContentEditorPanels\(pluginAdmins, collection, currentUser\?\.role \?\? 0, manifest\?\.plugins\) : \[\], \[[\s\S]{0,120}?manifest\?\.plugins,/);
+	// The editor calls it through resolveEditorExtensionSections (the editor sidebar's sections), which passes the
+	// manifest's plugins on, so the memo re-runs when manifest.plugins changes.
+	assert.match(functionSource(admin, "resolveEditorExtensionSections"), /resolveContentEditorPanels\(pluginAdmins, collection, role, plugins\)/);
+	assert.match(admin, /resolveEditorExtensionSections\(pluginAdmins, manifest\?\.plugins, collection, currentUser\?\.role \?\? 0\) : \[\], \[[\s\S]{0,120}?manifest\?\.plugins,/);
 	assert.match(admin, /jsx\(Panel, \{\s*collection,\s*entry: item,\s*locale:/);
 	// Columns: the same, keyed on pluginStates = manifest.plugins; cells get the page's visibleItems.
 	const columns = functionSource(admin, "resolveContentListColumns");
@@ -1616,20 +1609,17 @@ test("entry editor panels and content-list columns: read from the plugin's admin
 	assert.equal(packPageOn("/schema", { __TSR_ROUTER__: router }), false);
 });
 
-test("EmDash's generated plugins module: an array made at import (1.4) or a cached plugins() function (1.5+), as src/core/ready.ts handles", () => {
+test("EmDash's generated plugins module: a cached plugins() function, as src/core/ready.ts handles", () => {
 	const virtualModules = [...emdashDist.values()].find((src) => src.includes("function generatePluginsModule("));
 	assert.ok(virtualModules, "no generatePluginsModule");
 	const generator = functionSource(virtualModules, "generatePluginsModule");
 	const lazy = /export function plugins\(\) \{[\s\S]{0,200}?Symbol\.for\("emdash:plugins"\)[\s\S]{0,200}?\?\?= \[/.test(generator);
-	const eager = /export const plugins = \[/.test(generator);
-	assert.ok(lazy !== eager, `the plugins module has another shape: ensurePackStarted() can't start the pack:\n${generator.slice(-900)}`);
+	assert.ok(lazy, `the plugins module has another shape: ensurePackStarted() can't start the pack:\n${generator.slice(-900)}`);
 	// Native plugins still come from the entrypoint's createPlugin(options), which marks the pack ready.
 	assert.match(generator, /import \{ createPlugin as \$\{varName\} \} from "\$\{descriptor\.entrypoint\}";/);
-	if (lazy) {
-		// EmDash's middleware reads it the same way.
-		const middleware = readFileSync(join(emdashDir, "src/astro/middleware.ts"), "utf8");
-		assert.match(middleware, /typeof plugins === "function" \? plugins\(\) : plugins/);
-	}
+	// EmDash's middleware reads it the same way.
+	const middleware = readFileSync(join(emdashDir, "src/astro/middleware.ts"), "utf8");
+	assert.match(middleware, /typeof plugins === "function" \? plugins\(\) : plugins/);
 });
 
 test("EmDash runs plugin:install, then plugin:activate, once for a config plugin with no _plugin_state row (the 0.36.0 defaults: src/core/features.ts recordDefaults)", () => {
