@@ -39,6 +39,7 @@ Start with [Getting started](../README.md#getting-started) to install the pack a
 - [Code Blocks](code-blocks.md)
 - [File Downloads](files.md)
 - [Private Form Uploads](form-uploads.md)
+- [Blocked Senders](blocked-senders.md): form messages from an address or domain you block never reach your inbox
 - [Videos](videos.md)
 - [Reviews](reviews.md)
 - [Custom Blocks](custom-blocks.md)

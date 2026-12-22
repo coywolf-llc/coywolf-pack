@@ -55,5 +55,6 @@ Everything else about the form is still the Forms plugin's own: spam protection 
 - With the feature on but no `FORM_UPLOADS` binding, a submission with a file fails ("File uploads are not configured") rather than storing the file publicly. If the switch can't be read, files stay private.
 - Turning the feature off sends new files back to the media library and takes Form uploads out of the sidebar. Files already in the private bucket stay private; turn the feature back on to download or delete them.
 - The Forms plugin's own admin doesn't show files; use the Form uploads page. Its CSV export and notification emails show the file name, and its webhook payload carries the `coywolf-private:<id>` media id.
+- `privateFormUploads()` also carries [Blocked Senders](blocked-senders.md), a separate feature that works with Private Form Uploads on or off.
 - Downloads arrive in 4 MB parts (plugin responses are capped at 8 MB) that the page joins.
 - The wrapper relies on the Forms plugin storing files through `ctx.media.upload()` and deleting them through `ctx.media.delete()` (true in 0.2.x). If a Forms update changes that, re-check before updating.

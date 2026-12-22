@@ -20,6 +20,7 @@ import { pageCacheMiddleware, strayRobotsMiddleware, pageCachePack } from "./pag
 import { breadcrumbsPack } from "./breadcrumbs/pack.js";
 import { childPagesPack } from "./childPages/pack.js";
 import { filesMiddleware, filesPack } from "./files/pack.js";
+import { formBlocklistPack } from "./formBlocklist/pack.js";
 import { formUploadsPack } from "./formUploads/pack.js";
 import { discoveryMiddleware, discoveryPack } from "./discovery/pack.js";
 import { linksPack } from "./links/pack.js";
@@ -55,6 +56,7 @@ export const MODULES: Factory[] = [
 	(o) => (o.schema === false ? null : schemaPack(o.schema ?? {})),
 	(o) => (o.files === false ? null : filesPack(o.files ?? {})),
 	(o) => (o.formUploads === false ? null : formUploadsPack()),
+	(o) => (o.formBlocklist === false ? null : formBlocklistPack()),
 	(o) => (o.search === false ? null : searchPack(o.search ?? {})),
 	(o) => (o.ai === false ? null : aiPack(o.ai ?? {})),
 	(o) => (o.discovery === false ? null : discoveryPack(o.discovery ?? {})),

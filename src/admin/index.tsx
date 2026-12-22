@@ -32,6 +32,7 @@ const PAGES: Record<string, ReturnType<typeof packPage>> = {
 	"/code-blocks": packPage("Code Blocks", () => import("./codeBlocks.js").then((m) => m.CodeBlocksPage)),
 	"/schema": packPage("Schema & Social", () => import("./schema.js").then((m) => m.SchemaPage)),
 	"/files": packPage("File Downloads", () => import("./files.js").then((m) => m.FilesPage)),
+	"/blocked-senders": packPage("Blocked Senders", () => import("./blockedSenders.js").then((m) => m.BlockedSendersPage)),
 	"/form-uploads": packPage("Private Form Uploads", () => import("./formUploads.js").then((m) => m.FormUploadsPage)),
 	"/search": packPage("Search", () => import("./search.js").then((m) => m.SearchPage)),
 	"/ai": packPage("AI Enrichment", () => import("./ai.js").then((m) => m.AiPage)),

@@ -38,6 +38,7 @@ export function fakeFormsPlugin() {
 			throw error;
 		}
 		const id = `sub${String(++ctx.__seq.n).padStart(4, "0")}`;
+		const { settings } = form;
 		await ctx.storage.submissions.put(id, {
 			formId,
 			data: input.data,
@@ -47,7 +48,15 @@ export function fakeFormsPlugin() {
 			createdAt: new Date(Date.now() + ctx.__seq.n).toISOString(),
 			meta: {},
 		});
-		return { success: true, message: form.settings.confirmationMessage };
+		const submissionCount = await ctx.storage.submissions.count({ formId });
+		await ctx.storage.forms.updateIf(formId, { where: {}, set: { submissionCount, lastSubmissionAt: new Date().toISOString() } });
+		const from = fields.filter((f) => f.type === "email").map((f) => input.data[f.name]).find(Boolean);
+		if (ctx.email) {
+			for (const to of settings.notifyEmails ?? []) await ctx.email.send({ to, subject: `New submission: ${form.name}`, text: JSON.stringify(input.data), replyTo: from });
+			if (settings.autoresponder && from) await ctx.email.send({ to: from, ...settings.autoresponder });
+		}
+		if (settings.webhookUrl && ctx.http) await ctx.http.fetch(settings.webhookUrl, { method: "POST", body: JSON.stringify(input.data) });
+		return { success: true, message: settings.confirmationMessage };
 	};
 
 	const submissionDelete = async (ctx) => {
@@ -118,10 +127,18 @@ export function fakeCollection(initial = {}) {
 			for (const id of ids) if (rows.delete(id)) n++;
 			return n;
 		},
+		async count(where = {}) {
+			return [...rows.values()].filter((data) => Object.entries(where).every(([key, value]) => data[key] === value)).length;
+		},
+		async updateIf(id, { set }) {
+			if (!rows.has(id)) return { applied: false };
+			rows.set(id, { ...rows.get(id), ...structuredClone(set) });
+			return { applied: true, data: structuredClone(rows.get(id)) };
+		},
 		async query(options = {}) {
 			let items = [...rows.entries()].map(([id, data]) => ({ id, data: structuredClone(data) }));
-			for (const [key, value] of Object.entries(options.where ?? {})) items = items.filter((i) => i.data[key] === value);
-			if (options.orderBy?.createdAt === "desc") items.sort((a, b) => b.data.createdAt.localeCompare(a.data.createdAt));
+			for (const [key, value] of Object.entries(options.where ?? {})) items = items.filter((i) => (value?.in ? value.in.includes(i.data[key]) : i.data[key] === value));
+			if (options.orderBy?.createdAt) items.sort((a, b) => a.data.createdAt.localeCompare(b.data.createdAt) * (options.orderBy.createdAt === "desc" ? -1 : 1));
 			const start = options.cursor ? Number(options.cursor) : 0;
 			const limit = options.limit ?? 50;
 			const page = items.slice(start, start + limit);
@@ -133,10 +150,19 @@ export function fakeCollection(initial = {}) {
 
 export function fakeKv() {
 	const map = new Map();
+	const revision = (key) => JSON.stringify(map.get(key));
 	return {
 		map,
 		async get(key) {
 			return map.has(key) ? structuredClone(map.get(key)) : null;
+		},
+		async getVersioned(key) {
+			return map.has(key) ? { value: structuredClone(map.get(key)), revision: revision(key) } : null;
+		},
+		async compareAndSet(key, expected, value) {
+			if ((map.has(key) ? revision(key) : null) !== expected) return { applied: false };
+			map.set(key, structuredClone(value));
+			return { applied: true, revision: revision(key) };
 		},
 		async set(key, value) {
 			map.set(key, structuredClone(value));

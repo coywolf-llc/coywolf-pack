@@ -35,10 +35,13 @@ jobs:
         include:
           # The 9 sites (update this when they move to a new EmDash). The pack needs EmDash 1.8.0 or later
           # since 0.59.0 (peerDependencies), so this is also its oldest supported EmDash.
+          # forms: the EmDash Forms plugin the contract tests read (coywolf.com's version, and the newest one).
           - emdash: "1.8.0"
             kumo: "2.19.0"
+            forms: "0.2.17"
           - emdash: latest
             kumo: "2.19.0"
+            forms: latest
     env:
       # The Kumo versions of the "latest" rows only (not the sites row's): a latest release is skipped only when
       # another latest row tests its pin, so the newest EmDash can never be skipped untested.
@@ -72,6 +75,7 @@ jobs:
         env:
           EMDASH: ${{ matrix.emdash }}
           KUMO: ${{ matrix.kumo }}
+          FORMS: ${{ matrix.forms }}
         run: |
           set -euo pipefail
           field() { node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => console.log(JSON.parse(s)[process.argv[1]] ?? ""))' "$1"; }
@@ -108,7 +112,14 @@ jobs:
           fi
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$worker" --strip-components=1
           echo "EMDASH_CLOUDFLARE_DIR=$worker" >> "$GITHUB_ENV"
-          echo "Testing EmDash $(installed emdash) (admin $(installed @emdash-cms/admin)) with Kumo $(installed @cloudflare/kumo); worker package @emdash-cms/cloudflare $version."
+          # The EmDash Forms plugin (its sources), for test/forms-contract.test.mjs: Private Form Uploads and Blocked
+          # Senders wrap it. Unpacked too, not installed: the pack doesn't depend on it.
+          forms="$RUNNER_TEMP/emdash-forms"
+          mkdir -p "$forms"
+          tarball="$(npm pack --loglevel=error --ignore-scripts --pack-destination "$RUNNER_TEMP" "@emdash-cms/plugin-forms@$FORMS")"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$forms" --strip-components=1
+          echo "EMDASH_FORMS_DIR=$forms" >> "$GITHUB_ENV"
+          echo "Testing EmDash $(installed emdash) (admin $(installed @emdash-cms/admin)) with Kumo $(installed @cloudflare/kumo); worker package @emdash-cms/cloudflare $version, Forms plugin $(node -p "require(process.argv[1]).version" "$forms/package.json")."
           echo "run=true" >> "$GITHUB_OUTPUT"
 
       - if: steps.versions.outputs.run == 'true'

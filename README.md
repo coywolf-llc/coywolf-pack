@@ -38,6 +38,7 @@ Every module starts off on a new site. Turn on only the ones you want on the **F
 | [Code Blocks](docs/code-blocks.md) | Server-side syntax highlighting, themes, language labels, copy buttons |
 | [File Downloads](docs/files.md) | Download cards, stable download URLs with counts, uploads of any size |
 | [Private Form Uploads](docs/form-uploads.md) | Files sent through EmDash Forms go to a private bucket that only admins can read |
+| [Blocked Senders](docs/blocked-senders.md) | Messages sent with EmDash Forms from an address or domain you block never reach your inbox. The sender sees the form's confirmation, and a copy is kept for 30 days |
 | [Videos](docs/videos.md) | Cloudflare Stream library, a video block with a light embed, video schema and sitemap, plays and likes |
 | [Reviews](docs/reviews.md) | A review block (rating, pros and cons) with Review schema |
 | [Custom Blocks](docs/custom-blocks.md) | Note, Details, Affiliate disclosure, Quote, Testimonial, Podcast links and Styled image (an image with CSS classes) blocks |
@@ -143,7 +144,7 @@ Deploy the site the way you usually do (for example `npx wrangler deploy`, or yo
 
 1. Sign in to the site's admin (`https://coywolf.com/_emdash/admin`).
 2. Open **Coywolf Pack → Features** in the sidebar.
-3. Turn on the modules you want, and any of their parts. Each module that's on adds its page to one of the pack's sidebar folders: **Coywolf Pack** (Features, Performance, Cloudflare Checkup, Backups, WordPress Migration), **SEO** (Schema & Social, Discovery, Robots.txt, Redirect Manager, Link Manager, Breadcrumb Nav), **Content Tools** (Headings & TOC, Code Blocks, Custom Blocks, Reviews, AI Enrichment, Search) and **Media Tools** (Clean Image URLs, Videos, File Downloads, Private Form Uploads).
+3. Turn on the modules you want, and any of their parts. Each module that's on adds its page to one of the pack's sidebar folders: **Coywolf Pack** (Features, Performance, Cloudflare Checkup, Backups, WordPress Migration), **SEO** (Schema & Social, Discovery, Robots.txt, Redirect Manager, Link Manager, Breadcrumb Nav), **Content Tools** (Headings & TOC, Code Blocks, Custom Blocks, Reviews, AI Enrichment, Search, Blocked Senders) and **Media Tools** (Clean Image URLs, Videos, File Downloads, Private Form Uploads).
 4. Open each module's page for its settings and step-by-step guides. A part can also be turned on or off there.
 
 A good first set for most sites:
@@ -225,7 +226,7 @@ Each module has its own page in [docs](docs/README.md), with its setup, settings
 
 - [Performance](docs/performance.md): page cache, cache warming, Cloudflare usage
 - [Content URLs](docs/content-urls.md): telling the pack how your theme routes entries
-- Modules: [Clean Image URLs](docs/images.md) · [Backups](docs/backups.md) · [Redirect Manager](docs/redirects.md) · [Schema & Social](docs/schema.md) · [Discovery](docs/discovery.md) · [Robots.txt](docs/robots.md) · [Search](docs/search.md) · [Link Manager](docs/links.md) · [Headings & TOC](docs/headings.md) · [Breadcrumb Nav](docs/breadcrumbs.md) · [Pagination](docs/pagination.md) · [Code Blocks](docs/code-blocks.md) · [File Downloads](docs/files.md) · [Private Form Uploads](docs/form-uploads.md) · [Videos](docs/videos.md) · [Reviews](docs/reviews.md) · [Custom Blocks](docs/custom-blocks.md) · [AI Enrichment](docs/ai.md)
+- Modules: [Clean Image URLs](docs/images.md) · [Backups](docs/backups.md) · [Redirect Manager](docs/redirects.md) · [Schema & Social](docs/schema.md) · [Discovery](docs/discovery.md) · [Robots.txt](docs/robots.md) · [Search](docs/search.md) · [Link Manager](docs/links.md) · [Headings & TOC](docs/headings.md) · [Breadcrumb Nav](docs/breadcrumbs.md) · [Pagination](docs/pagination.md) · [Code Blocks](docs/code-blocks.md) · [File Downloads](docs/files.md) · [Private Form Uploads](docs/form-uploads.md) · [Blocked Senders](docs/blocked-senders.md) · [Videos](docs/videos.md) · [Reviews](docs/reviews.md) · [Custom Blocks](docs/custom-blocks.md) · [AI Enrichment](docs/ai.md)
 - [WordPress Migration](docs/wordpress-import.md): finishing a move from WordPress
 - [Internals](docs/internals.md): how the pack keeps database reads low, and the deadlines on shared reads
 

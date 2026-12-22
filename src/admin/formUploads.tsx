@@ -44,7 +44,7 @@ interface Status {
 }
 
 interface Item extends UploadEntry {
-	submission: { id: string; createdAt: string; status: string; preview: string } | null;
+	submission: { id: string; createdAt: string; status: string; blocked: boolean; preview: string } | null;
 }
 
 const SCOPE_ITEMS = [
@@ -159,7 +159,8 @@ function UploadsTable(props: { items: Item[]; onDelete: (item: Item) => void }) 
 									{item.submission ? (
 										<>
 											<div>
-												{dateTime(item.submission.createdAt)} {item.submission.status === "new" && <Badge>New</Badge>}
+												{dateTime(item.submission.createdAt)}{" "}
+												{item.submission.blocked ? <Badge variant="secondary">Blocked sender</Badge> : item.submission.status === "new" && <Badge>New</Badge>}
 											</div>
 											{item.submission.preview && (
 												<div className="text-kumo-subtle" style={{ overflowWrap: "anywhere" }}>

@@ -130,6 +130,7 @@ function setup({ enabled = true, bucketBound = true, config, forms } = {}) {
 			prepare: () => ({ bind: (id) => ({ first: async () => (media.items.has(id) ? { storage_key: media.items.get(id).storageKey } : null) }) }),
 		}),
 		enabled: async () => state.enabled,
+		blocklist: async () => ({ enabled: false, rules: [] }),
 	};
 	const wrapped = wrapFormsPlugin(plugin, deps);
 	const storage = {

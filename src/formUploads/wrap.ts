@@ -23,6 +23,8 @@ import { z } from "zod";
 
 import { getManyBatched } from "../core/storage.js";
 import { contentDisposition } from "../files/format.js";
+import { BLOCKED_FORM_ID, readBlocklist, type BlockRule, type BlockedInfo } from "../formBlocklist/lib.js";
+import { blocklistRoutes, guardSubmit, sweepBlocked } from "../formBlocklist/wrap.js";
 import { parseInput, workerEnv } from "../shared.js";
 import {
 	CONFIG_KEY,
@@ -80,6 +82,8 @@ interface Submission {
 	files?: SubmissionFile[];
 	status?: string;
 	createdAt: string;
+	/** On the copy of a blocked sender's submission (../formBlocklist). */
+	blocked?: BlockedInfo;
 	[key: string]: unknown;
 }
 interface FormField {
@@ -132,6 +136,8 @@ export interface Deps {
 	database(): Promise<D1Database | undefined>;
 	/** The "Private Form Uploads" switch on the Features page. */
 	enabled(): Promise<boolean>;
+	/** The "Blocked Senders" switch and its rules, or null when they can't be read (nothing is blocked then). */
+	blocklist(): Promise<{ enabled: boolean; rules: BlockRule[] } | null>;
 }
 
 export function defaultDeps(options: PrivateFormUploadsOptions = {}): Deps {
@@ -158,6 +164,16 @@ export function defaultDeps(options: PrivateFormUploadsOptions = {}): Deps {
 				// Can't tell whether the switch is on: keep the file private rather than publish it.
 				console.error("coywolf-pack: could not read the Private form uploads switch; keeping files private", errorSummary(error), error);
 				return true;
+			}
+		},
+		blocklist: async () => {
+			try {
+				const db = await database();
+				return db ? await readBlocklist(db) : null;
+			} catch (error) {
+				// Deliver rather than drop: a message that should have been blocked does less harm than a lost one.
+				console.error("coywolf-pack: could not read the blocked senders; blocking nobody", errorSummary(error), error);
+				return null;
 			}
 		},
 	};
@@ -282,12 +298,16 @@ export function privateMedia(ctx: FormsCtx, deps: Deps, state: RequestState): Me
 	});
 }
 
-/** Record which submission the files of this request belong to. */
-export async function linkUploads(ctx: FormsCtx, ids: string[]): Promise<number> {
+/**
+ * Record which submission the files of this request belong to. `blocked`: also look among the copies of
+ * blocked senders' submissions, which are stored under their own form id.
+ */
+export async function linkUploads(ctx: FormsCtx, ids: string[], blocked = false): Promise<number> {
 	if (!ids.length) return 0;
 	const entries = (await Promise.all(ids.map((id) => ctx.kv.get<UploadEntry>(`${ENTRY_PREFIX}${id}`)))).filter((e): e is UploadEntry => !!e);
 	const wanted = new Set(ids.map(privateMediaId));
 	const formIds = [...new Set(entries.map((e) => e.formId).filter(Boolean))];
+	if (blocked) formIds.push(BLOCKED_FORM_ID);
 	let linked = 0;
 	for (const formId of formIds) {
 		const recent = await submissionsOf(ctx).query({ where: { formId }, orderBy: { createdAt: "desc" }, limit: 25 });
@@ -332,13 +352,15 @@ async function* mediaLibraryFiles(ctx: FormsCtx, config: FormUploadsConfig) {
 		for (const item of page.items) {
 			const files = (item.data.files ?? []).filter((f) => f.mediaId && !privateIdOf(f.mediaId));
 			if (!files.length) continue;
-			if (!forms.has(item.data.formId)) {
-				const def = await formsOf(ctx).get(item.data.formId);
-				if (def) forms.set(item.data.formId, def);
+			// A blocked sender's copy says which form it was sent with.
+			const formId = item.data.blocked?.formId ?? item.data.formId;
+			if (!forms.has(formId)) {
+				const def = await formsOf(ctx).get(formId);
+				if (def) forms.set(formId, def);
 			}
-			const def = forms.get(item.data.formId);
-			if (def && !formSelected(config, { id: item.data.formId, slug: def.slug })) continue;
-			yield { submissionId: item.id, submission: item.data, files, form: def ? { id: item.data.formId, def } : undefined };
+			const def = forms.get(formId);
+			if (def && !formSelected(config, { id: formId, slug: def.slug })) continue;
+			yield { submissionId: item.id, submission: item.data, files, form: def ? { id: formId, def } : undefined };
 		}
 		cursor = page.hasMore === false ? undefined : page.cursor;
 	} while (cursor);
@@ -412,7 +434,7 @@ export async function sweep(ctx: FormsCtx, deps: Deps, now = Date.now()) {
 			submissionExists: entry.submissionId ? existing.has(entry.submissionId) : null,
 		});
 		if (decision === "keep") continue;
-		if (decision === "relink" && (await linkUploads(ctx, [entry.id]))) {
+		if (decision === "relink" && (await linkUploads(ctx, [entry.id], true))) {
 			counts.relinked++;
 			continue;
 		}
@@ -465,7 +487,7 @@ function adminRoutes(deps: Deps) {
 						const sub = entry.submissionId ? (submissions.get(entry.submissionId) as Submission | undefined) : undefined;
 						return {
 							...entry,
-							submission: sub ? { id: entry.submissionId, createdAt: sub.createdAt, status: sub.status ?? "new", preview: submissionPreview(sub.data) } : null,
+							submission: sub ? { id: entry.submissionId, createdAt: sub.createdAt, status: sub.status ?? "new", blocked: !!sub.blocked, preview: submissionPreview(sub.data) } : null,
 						};
 					}),
 				};
@@ -554,9 +576,10 @@ function withMedia(ctx: FormsCtx, deps: Deps, state: RequestState): FormsCtx {
 }
 
 /**
- * The Forms plugin with private uploads: every route and hook gets the
- * private `ctx.media`, the daily tidy runs on its cron hook, and the admin
- * routes are added. Its id, storage, admin pages and capabilities are kept.
+ * The Forms plugin with private uploads and blocked senders: every route and
+ * hook gets the private `ctx.media`, the submit route checks the block list
+ * (../formBlocklist/wrap.ts), the daily tidy runs on its cron hook, and the
+ * admin routes are added. Its id, storage, admin pages and capabilities are kept.
  */
 export function wrapFormsPlugin<T extends Resolved>(plugin: T, deps: Deps): T {
 	const routes: Record<string, unknown> = {};
@@ -565,23 +588,34 @@ export function wrapFormsPlugin<T extends Resolved>(plugin: T, deps: Deps): T {
 			...route,
 			handler: async (ctx: FormsCtx) => {
 				const state: RequestState = { taken: new Set(), uploaded: [] };
-				const result = await route.handler(withMedia(ctx, deps, state));
+				const block = { blocked: false };
+				let inner = withMedia(ctx, deps, state);
+				if (name === "submit") {
+					const list = await deps.blocklist();
+					if (list?.enabled && list.rules.length) inner = guardSubmit(inner, list.rules, block);
+				}
+				const result = await route.handler(inner);
 				if (state.uploaded.length) {
-					await linkUploads(ctx, state.uploaded).catch((error) => ctx.log?.warn("Couldn't link private uploads to their submission yet", { error: String(error) }));
+					await linkUploads(ctx, state.uploaded, block.blocked).catch((error) => ctx.log?.warn("Couldn't link private uploads to their submission yet", { error: String(error) }));
 				}
 				return result;
 			},
 		};
 	}
-	Object.assign(routes, adminRoutes(deps));
+	const freshMedia = (ctx: FormsCtx) => withMedia(ctx, deps, { taken: new Set(), uploaded: [] });
+	Object.assign(routes, adminRoutes(deps), blocklistRoutes(deps, { withMedia: freshMedia, schedule: ensureSweepScheduled }));
 
 	const hooks: Record<string, unknown> = {};
 	for (const [name, hook] of Object.entries(plugin.hooks ?? {})) {
-		hooks[name] = { ...hook, handler: (event: unknown, ctx: FormsCtx) => hook.handler(event, withMedia(ctx, deps, { taken: new Set(), uploaded: [] })) };
+		hooks[name] = { ...hook, handler: (event: unknown, ctx: FormsCtx) => hook.handler(event, freshMedia(ctx)) };
 	}
 	const cron = hooks.cron as { handler: (event: { name?: string }, ctx: FormsCtx) => Promise<unknown> } | undefined;
 	const sweepOr = (next?: (event: { name?: string }, ctx: FormsCtx) => Promise<unknown>) => async (event: { name?: string }, ctx: FormsCtx) => {
-		if (event?.name === SWEEP_TASK) return sweep(ctx, deps);
+		if (event?.name === SWEEP_TASK) {
+			// First, so the files of the copies it deletes aren't left for tomorrow's tidy; its failure doesn't stop the tidy.
+			await sweepBlocked(freshMedia(ctx)).catch((error) => ctx.log?.error("Couldn't delete old blocked form submissions", { error: errorSummary(error) }));
+			return sweep(ctx, deps);
+		}
 		return next?.(event, ctx);
 	};
 	hooks.cron = cron

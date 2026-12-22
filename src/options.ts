@@ -35,6 +35,8 @@ export interface CoywolfOptions {
 	files?: FilesOptions | false;
 	/** Private form uploads (no options here; the Forms plugin is wrapped with privateFormUploads()). `false` leaves the module out. */
 	formUploads?: Record<string, never> | false;
+	/** Blocked Senders for the EmDash Forms plugin (no options here; needs the same privateFormUploads() wrapper). `false` leaves the module out. */
+	formBlocklist?: Record<string, never> | false;
 	search?: SearchOptions | false;
 	ai?: AiOptions | false;
 	discovery?: DiscoveryOptions | false;
