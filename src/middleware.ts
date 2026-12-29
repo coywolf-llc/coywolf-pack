@@ -97,6 +97,13 @@ const ADMIN_PAGE = /^\/_emdash\/admin(\/|$)/;
  * (or in) the sidebar for up to FEATURES_TTL_MS.
  */
 const ADMIN_MANIFEST = "/_emdash/api/manifest";
+/**
+ * Read with fresh switches too: an isolate that read them before Robots.txt was switched on
+ * (or off) would otherwise serve the other file for up to FEATURES_TTL_MS, which looks like a
+ * switch that doesn't work (wellbeing.io, 2026-12-29: reloads and a cache clear changed nothing).
+ * The Worker renders this file about once a day (ROBOTS_EDGE_MAX_AGE), so the extra read costs little.
+ */
+const ROBOTS_FILE = "/robots.txt";
 
 export function coywolfPack(options: CoywolfPackMiddlewareOptions = {}, handlers: PackMiddleware[] = MIDDLEWARE): MiddlewareHandler {
 	return async (context, next) => {
@@ -138,7 +145,7 @@ export function coywolfPack(options: CoywolfPackMiddlewareOptions = {}, handlers
 		// (Skipped when the switches this isolate last read have Redirects off.)
 		const known = knownFeatures();
 		if (!known || isOn(known, "redirects")) prefetchRedirects(context.url, env, { database: options.database });
-		const features = await siteFeatures(options.database, context.url.pathname === ADMIN_MANIFEST);
+		const features = await siteFeatures(options.database, context.url.pathname === ADMIN_MANIFEST || context.url.pathname === ROBOTS_FILE);
 		// The settings generation this request renders with (read with the switches): its tag goes on
 		// whatever this response leaves in the edge cache, so a settings save can clear just those.
 		const generation = currentGenerationTag();
@@ -217,7 +224,7 @@ export function coywolfPack(options: CoywolfPackMiddlewareOptions = {}, handlers
 			// One scope for both, recorded and purged once: two recordSettingsChange calls at once would each rewrite the
 			// row from the same read, and the last one could drop the other's settling purge.
 			const settingsScope =
-				response.status < 400 ? mergeScopes(settingsKeys.robots ? { pathPrefixes: ["/robots.txt"] } : null, settingsKeys.staging ? { purgeEverything: true } : null) : null;
+				response.status < 400 ? mergeScopes(settingsKeys.robots ? { pathPrefixes: [ROBOTS_FILE] } : null, settingsKeys.staging ? { purgeEverything: true } : null) : null;
 			if (settingsScope) {
 				waitUntil(
 					(db ? recordSettingsChange(db, settingsScope) : Promise.resolve())
@@ -326,7 +333,7 @@ export function coywolfPack(options: CoywolfPackMiddlewareOptions = {}, handlers
 				}
 			}
 			// EmDash's own robots.txt (Robots.txt Rules off): kept at the edge for a day, as the pack's is.
-			if (context.url.pathname === "/robots.txt" && response.status === 200 && !readFailed()) keepAtEdge(context, ROBOTS_EDGE_MAX_AGE, [ROBOTS_TAG]);
+			if (context.url.pathname === ROBOTS_FILE && response.status === 200 && !readFailed()) keepAtEdge(context, ROBOTS_EDGE_MAX_AGE, [ROBOTS_TAG]);
 			// The media host (read with the feature switches: no extra query) for the page's preconnect header.
 			await refreshMediaHost().catch(() => undefined);
 			const settled = await settlePage(routeCache, response, {

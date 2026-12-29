@@ -431,6 +431,33 @@ test("a robots.txt rules save clears /robots.txt now and again once settled", as
 	assert.deepEqual(await settleLaterRequest(db, savedAt), [], "only one isolate purges");
 });
 
+test("Robots.txt switched on or off in another isolate changes /robots.txt at once, not when this isolate's switches expire", async () => {
+	const { robotsMiddleware } = await import("../src/robots/pack.ts");
+	const db = d1();
+	const put = (name, value) => db.sqlite.prepare("INSERT INTO options (name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value").run(name, JSON.stringify(value));
+	const switches = "plugin:coywolf-pack:settings:features";
+	put(switches, { robots: false });
+	put("plugin:coywolf-pack:settings:robots.config", { version: 2, rules: [], includeSitemap: true, sitemaps: [] });
+	freshIsolate(db);
+	const emdash = async () => new Response("EmDash's file", { headers: { "content-type": "text/plain; charset=utf-8" } });
+	const get = async () => {
+		const cache = cacheable();
+		const text = await (await coywolfPack({}, [robotsMiddleware])(context("/robots.txt", cache), emdash)).text();
+		await settled();
+		return { text, tags: cache.tags };
+	};
+	assert.equal((await get()).text, "EmDash's file");
+	// The save happens in another isolate: D1 changes, and this isolate still has the old switches in memory.
+	put(switches, { robots: true });
+	const saved = await recordSettingsChange(db, { purgeEverything: true }, Date.now(), { byGeneration: true });
+	features.rememberSiteOption(features.GENERATION_OPTION, null);
+	const on = await get();
+	assert.match(on.text, /^# robots\.txt managed by Coywolf Pack/);
+	assert.ok(on.tags.includes(generationTag(saved.id)), "kept at the edge under the new generation, so the settling purge leaves it");
+	put(switches, { robots: false });
+	assert.equal((await get()).text, "EmDash's file");
+});
+
 // ── Refused purges (the account's purge rate limit) ──
 
 test("a full save whose first purge is refused settles by clearing everything, not just generation tags", async () => {
