@@ -44,14 +44,33 @@ const when = (iso: string, timeStyle?: "short") => {
 /** Shown in a section whose list didn't load; the reason is in the banner at the top. */
 const NotLoaded = () => <p className="text-sm text-kumo-subtle">Couldn't load this list. Select Refresh to try again.</p>;
 
-/** After `button`'s row left the page: the keyboard focus goes to its section's heading, not the top of the page. */
-const keepFocus = (button: Element | null, headingId: string) =>
-	setTimeout(() => {
-		const heading = document.getElementById(headingId);
-		if (!button || button.isConnected || !heading) return;
-		heading.tabIndex = -1;
-		heading.focus();
-	}, 0);
+/**
+ * After `button`'s row left the page: the keyboard focus goes to its section's heading, not the top of the page.
+ * Whether the row left is read after React has committed the change (a timer set by the handler could run first, and
+ * the focus was then lost). `busy` false with the button still there: nothing left, so the focus stays.
+ */
+function useKeepFocus(busy: boolean) {
+	const pending = React.useRef<{ button: Element; headingId: string } | null>(null);
+	React.useEffect(() => {
+		const waiting = pending.current;
+		if (!waiting) return;
+		if (waiting.button.isConnected) {
+			if (!busy) pending.current = null;
+			return;
+		}
+		pending.current = null;
+		// After a closing dialog has put the focus back.
+		setTimeout(() => {
+			const heading = document.getElementById(waiting.headingId);
+			if (!heading) return;
+			heading.tabIndex = -1;
+			heading.focus();
+		}, 0);
+	});
+	return (button: Element | null, headingId: string) => {
+		pending.current = button && { button, headingId };
+	};
+}
 
 const messages = (n: number) => `${n} ${n === 1 ? "message" : "messages"}`;
 
@@ -265,6 +284,7 @@ export function BlockedSendersPage() {
 	const [deleting, setDeleting] = React.useState<BlockedCopy | null>(null);
 	const [deleteError, setDeleteError] = React.useState<string | null>(null);
 	const deleteButton = React.useRef<Element | null>(null);
+	const keepFocus = useKeepFocus(busy);
 
 	const loadRecent = React.useCallback(async () => setRecent((await get<{ items: RecentSender[] }>("recent", "Couldn't load recent senders")).items), []);
 	const load = React.useCallback(async () => {

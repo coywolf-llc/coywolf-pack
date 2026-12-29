@@ -57,7 +57,7 @@ const copy = (extra = {}) => ({
 
 /** The routes the page calls, over one state; `state.fail[route]` answers that route with an error. */
 function server(start = {}) {
-	const state = { enabled: true, readable: true, rules: [], recent: [], copies: [], cursors: {}, fail: {}, status: 200, ...start };
+	const state = { enabled: true, readable: true, rules: [], recent: [], copies: [], cursors: {}, fail: {}, status: 200, delayMs: 0, ...start };
 	const calls = [];
 	const routes = {
 		status: () => ({ enabled: state.enabled, readable: state.readable, rules: state.rules, keepDays: 30 }),
@@ -79,6 +79,7 @@ function server(start = {}) {
 		const reply = (data, code = 200) => new Response(JSON.stringify(code === 200 ? { data } : { error: { message: data } }), { status: code, headers: { "Content-Type": "application/json" } });
 		if (!pathname.startsWith(`${API}/`) || !routes[route] || state.status !== 200) return reply("not found", 404);
 		if (state.fail[route]) return reply(state.fail[route], 400);
+		if (state.delayMs) await new Promise((resolve) => setTimeout(resolve, state.delayMs));
 		return reply(routes[route](body, searchParams));
 	};
 	return { state, calls, sent: (route) => calls.filter((c) => c.route === route) };
@@ -88,6 +89,14 @@ const settle = () =>
 	act(async () => {
 		for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
 	});
+
+/** Waits (at most 5 seconds) until what `read` returns passes `check`, then asserts it: the focus moves after React's commit. */
+async function eventually(read, check, message) {
+	const until = Date.now() + 5000;
+	while (!check(read()) && Date.now() < until) await settle();
+	assert.ok(check(read()), `${message}: ${read()}`);
+}
+const focused = () => window.document.activeElement.textContent;
 
 async function render() {
 	const main = window.document.createElement("main");
@@ -174,9 +183,32 @@ test("recent senders: block the address, or everyone at the domain; a shared mai
 		assert.deepEqual(sent("rules/add").map((c) => c.body), [{ value: "spammy.example" }]);
 		assert.match(page.text(), /Blocked by spammy\.example/);
 		assert.equal(page.button("Block the address sam@spammy.example"), undefined, "already covered");
-		assert.equal(window.document.activeElement.textContent, "Recent senders", "the button that had the focus is gone");
+		await eventually(focused, (text) => text === "Recent senders", "the button that had the focus is gone");
 		await page.click("Block the address reader@gmail.com");
 		assert.deepEqual(sent("rules/add").at(-1).body, { value: "reader@gmail.com" });
+	} finally {
+		await page.unmount();
+	}
+});
+
+test("the focus goes to the heading however long the server takes, and stays on a button that is still there", async () => {
+	for (const delayMs of [1, 3, 10, 30]) {
+		server({ recent: [sender()], delayMs });
+		const page = await render();
+		try {
+			await eventually(() => page.text(), (text) => /sam@spammy\.example/.test(text), "the senders load");
+			await page.click("Block everyone at spammy.example");
+			await eventually(focused, (text) => text === "Recent senders", `a reply after ${delayMs} ms`);
+		} finally {
+			await page.unmount();
+		}
+	}
+	server({ recent: [sender()], fail: { "rules/add": "The list is full (1000). Remove one first." } });
+	const page = await render();
+	try {
+		await page.click("Block everyone at spammy.example");
+		await settle();
+		assert.equal(window.document.activeElement, page.button("Block everyone at spammy.example"));
 	} finally {
 		await page.unmount();
 	}
@@ -210,7 +242,7 @@ test("blocked messages: what was sent (as text), and moving one to Submissions",
 		assert.match(page.text(), /Blocked messages \(1\)/);
 		assert.equal(page.button("Delete the message from sam@spammy.example"), undefined);
 		assert.match(page.everywhere(), /spammy\.example is still blocked/);
-		assert.match(window.document.activeElement.textContent, /^Blocked messages/);
+		await eventually(focused, (text) => /^Blocked messages/.test(text) && text.length < 40, "the focus goes to the section's heading");
 	} finally {
 		await page.unmount();
 	}
