@@ -302,7 +302,7 @@ export function classifyLink(href: string, entity: LinkEntity, siteHosts: readon
 	if (host === "relative.invalid" || hostIn(host, siteHosts)) return /^\/(visit|go|recommends)\//.test(u.pathname) ? "affiliate" : "internal";
 	if (host === bareHost(new URL(GLOSSARY).hostname)) return "glossary";
 	if (hostIn(host, AFFILIATE_HOSTS) || AFFILIATE_HOST_PREFIX.test(host) || AFFILIATE_PARAM.test(u.search) || AFFILIATE_FRAGMENT.test(u.hash) || AFFILIATE_PATH.test(u.pathname)) return "affiliate";
-	if (host.endsWith("wikipedia.org") && u.pathname.startsWith("/wiki/")) {
+	if (hostIn(host, ["wikipedia.org"]) && u.pathname.startsWith("/wiki/")) {
 		return entity.wikipedia && !u.hash && comparable(href) === comparable(entity.wikipedia) ? "wikipedia" : "citation";
 	}
 	if (host === "wikidata.org") return new RegExp(`^/(wiki|entity)/${escapeRe(entity.qid)}/?$`).test(u.pathname) ? "wikidata" : "citation";

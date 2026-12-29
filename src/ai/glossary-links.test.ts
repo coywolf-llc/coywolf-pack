@@ -151,6 +151,15 @@ test("affiliate and internal links never change; an affiliate-named entity gets 
 	assert.equal(links.classifyLink("https://methodseo.guide/disambiguation/", ent("Q1", "Fastmail"), OPTS.siteHosts), "internal");
 });
 
+test("only wikipedia.org and its subdomains are Wikipedia, not a host that ends in the same letters", () => {
+	const kind = (host: string) => {
+		const href = `https://${host}/wiki/StumbleUpon`;
+		return links.classifyLink(href, ent("Q911595", "StumbleUpon", { wikipedia: href }), []);
+	};
+	for (const host of ["wikipedia.org", "www.wikipedia.org", "en.wikipedia.org", "en.m.wikipedia.org"]) assert.equal(kind(host), "wikipedia", host);
+	for (const host of ["evilwikipedia.org", "en.evilwikipedia.org", "evil-wikipedia.org", "wikipedia.org.evil.example"]) assert.equal(kind(host), "citation", host);
+});
+
 test("citations stay: deep pages that don't name the entity, docs, articles, sign-up subdomains, claims", () => {
 	const cf = ent("Q2", "Cloudflare", { website: "https://www.cloudflare.com/" });
 	assert.equal(links.classifyLink("https://www.cloudflare.com/products/registrar/", cf, []), "citation");

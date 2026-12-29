@@ -38,7 +38,7 @@ test("every call goes to https://api.buttondown.com/v1 with Authorization: Token
 		assert.equal(call.host, "api.buttondown.com");
 		assert.ok(call.path.startsWith("/v1/"), call.path);
 		assert.equal(call.headers.authorization, `Token ${FAKE_KEY}`);
-		assert.equal(call.redirect, "error");
+		assert.equal(call.redirect, "manual");
 		assert.ok(!("x-buttondown-live-dangerously" in call.headers));
 	}
 	assert.deepEqual(fake.violations, []);
@@ -216,6 +216,39 @@ test("the key check reads status codes only: the bodies are cancelled unread", a
 	assert.deepEqual(await make(fake).bd.checkKey(), { ping: 200, emails: 200, newsletters: 200, subscribers: 200 });
 	fake.fail({ path: "/v1/ping" }, { network: true });
 	assert.equal((await make(fake).bd.checkKey()).ping, 0);
+});
+
+test("no call asks for redirect: \"error\", which Workers refuse, and every 3xx answer is refused without following it", async () => {
+	const caught = async (run) => run().then(() => null, (error) => error);
+	const id = "em_0000000000000000000000000a";
+	// As workerd does without the fetch_redirect_error flag: "error" throws before anything is sent.
+	const workers = (answer) => async (url, init = {}) => {
+		if (init.redirect !== undefined && init.redirect !== "follow" && init.redirect !== "manual") throw new TypeError('Invalid redirect value. Use "follow" or "manual".');
+		return answer(url, init);
+	};
+	const fake = fakeButtondown();
+	const works = createButtondownClient({ key: FAKE_KEY, fetch: workers(fake.fetch) });
+	assert.equal(await works.ping(), 200);
+	assert.equal((await works.createDraft(fields())).status, "draft");
+	for (const status of [301, 302, 303, 307, 308]) {
+		const calls = [];
+		const bd = createButtondownClient({
+			key: FAKE_KEY,
+			fetch: workers(async (url) => {
+				calls.push(url);
+				return new Response(null, { status, headers: { location: "https://evil.example/v1/ping" } });
+			}),
+		});
+		const read = await caught(() => bd.getEmail(id));
+		assert.ok(read instanceof ButtondownError, String(status));
+		// Status 0, as for a call without an answer: tried again later, and a write is marked as one that may have landed.
+		assert.deepEqual([read.status, read.code, read.unanswered], [0, "redirect", null]);
+		assert.match(read.message, new RegExp(String(status)));
+		assert.equal((await caught(() => bd.createDraft(fields()))).unanswered, "create");
+		assert.equal(await bd.ping(), 0, "a redirect says nothing about the key");
+		assert.deepEqual(await bd.checkKey(), { ping: 0, emails: 0, newsletters: 0, subscribers: 0 });
+		assert.ok(calls.every((url) => new URL(url).hostname === "api.buttondown.com"), "never followed");
+	}
 });
 
 test("scrubToken masks a Token credential, not the word in prose", () => {

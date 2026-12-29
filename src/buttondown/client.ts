@@ -109,6 +109,12 @@ const ALLOWED: Record<Method, RegExp[]> = {
 	DELETE: [/^\/v1\/emails\/[A-Za-z0-9_-]+$/],
 };
 
+/**
+ * Any 3xx: refused, never followed. The calls ask for `redirect: "manual"` and check for it here, because Workers throw
+ * on `redirect: "error"` without the fetch_redirect_error compatibility flag (EmDash's ctx.http handles both itself).
+ */
+const isRedirect = (status: number) => status >= 300 && status < 400;
+
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 /** Text that's safe to store and show: the key and any credential masked, control characters dropped, at most 300 characters. */
@@ -240,19 +246,21 @@ export function createButtondownClient(options: ButtondownClientOptions) {
 		const ms = timeLeft();
 		let answer: Awaited<ReturnType<typeof fetchJson>>;
 		try {
-			answer = await fetchJson(options.fetch, url.href, { method, headers, redirect: "error", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }, ms, `Buttondown ${method} ${url.pathname}`, key);
+			answer = await fetchJson(options.fetch, url.href, { method, headers, redirect: "manual", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }, ms, `Buttondown ${method} ${url.pathname}`, key);
 		} catch (error) {
 			if (error instanceof DeadlineError) throw new ButtondownError(0, "timeout", `Buttondown didn't answer within ${Math.round(ms / 1000)} seconds.`);
 			throw new ButtondownError(0, "network", safeDetail(error instanceof Error ? error.message : String(error), key));
 		}
 		if (answer.status >= 200 && answer.status < 300) return { status: answer.status, body: answer.body };
+		// Status 0, like a call without an answer: a redirect doesn't say whether a write was done (a 303 can follow one that was).
+		if (isRedirect(answer.status)) throw new ButtondownError(0, "redirect", `The address answered with a redirect (${answer.status}), which the Pack doesn't follow.`);
 		const { code, detail } = errorParts(answer.body);
 		throw new ButtondownError(answer.status, code, safeDetail(detail, key), retryAfterSeconds(answer.retryAfter, now()));
 	}
 
 	/**
 	 * A GET whose answer's status is all that's needed: the body is cancelled unread (with ctx.http, EmDash
-	 * buffers it first, but the Pack never parses or keeps it). 0 when there was no answer.
+	 * buffers it first, but the Pack never parses or keeps it). 0 when there was no answer, or a redirect.
 	 */
 	async function statusOnly(path: string): Promise<number> {
 		const headers = baseHeaders();
@@ -260,9 +268,9 @@ export function createButtondownClient(options: ButtondownClientOptions) {
 		const ms = timeLeft();
 		const controller = new AbortController();
 		try {
-			const response = await withDeadline(options.fetch(url.href, { method: "GET", headers, redirect: "error", signal: controller.signal }), ms, "Buttondown");
+			const response = await withDeadline(options.fetch(url.href, { method: "GET", headers, redirect: "manual", signal: controller.signal }), ms, "Buttondown");
 			await response.body?.cancel().catch(() => undefined);
-			return response.status;
+			return isRedirect(response.status) ? 0 : response.status;
 		} catch {
 			controller.abort();
 			return 0;
